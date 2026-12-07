@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.ScreenLockLandscape
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Today
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -60,6 +61,7 @@ import com.bnyro.wallpaper.db.DatabaseHolder
 import com.bnyro.wallpaper.sync.auth.deviceLastSeenLabel
 import com.bnyro.wallpaper.sync.auth.deviceSyncStatusLabel
 import com.bnyro.wallpaper.sync.auth.NurvaRepository
+import com.bnyro.wallpaper.sync.auth.canRemoveNurvaMember
 import com.bnyro.wallpaper.sync.auth.nurvaScheduleDaysLabel
 import com.bnyro.wallpaper.sync.auth.parseNurvaScheduleTime
 import com.bnyro.wallpaper.sync.auth.syncQueueCanRetry
@@ -101,6 +103,7 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
     var createdInviteLink by remember { mutableStateOf("") }
     var publishAsMosaic by rememberSaveable { mutableStateOf(false) }
     var showMosaicOrderDialog by remember { mutableStateOf(false) }
+    var memberToRemove by remember(selectedGroupId) { mutableStateOf<SyncGroupMemberEntity?>(null) }
     var mosaicDeviceOrder by remember { mutableStateOf(emptyList<String>()) }
     var isBusy by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf("") }
@@ -892,7 +895,18 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
 
                     Text("MEMBERS & PERMISSIONS", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                     if (members.isEmpty()) Text("No member information is available yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    members.forEach { member -> MemberRow(member) }
+                    members.forEach { member ->
+                        val canRemove = selectedGroup != null && canRemoveNurvaMember(
+                            requesterRole = signedInUserRole,
+                            targetRole = member.role,
+                            isSelf = member.userId == session?.userId
+                        )
+                        MemberRow(
+                            member = member,
+                            canRemove = canRemove,
+                            onRemove = { memberToRemove = member }
+                        )
+                    }
 
                     Text("REGISTERED DEVICES", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                     if (devices.isEmpty()) Text("No active devices are registered yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -946,6 +960,55 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
         }
         OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = onBrowseWallpapers) { Text("Browse wallpapers") }
         Spacer(Modifier.height(8.dp))
+    }
+
+    memberToRemove?.let { targetMember ->
+        selectedGroup?.let { group ->
+            AlertDialog(
+                onDismissRequest = { if (!isBusy) memberToRemove = null },
+                title = { Text("Remove group member?") },
+                text = {
+                    Text(
+                        "Remove account ${targetMember.userId} from this group? " +
+                            "All of this account's registered devices in the group will also be revoked."
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = !isBusy,
+                        onClick = {
+                            val groupId = group.groupId
+                            scope.launch {
+                                isBusy = true
+                                errorMessage = ""
+                                statusMessage = ""
+                                try {
+                                    val removed = withContext(Dispatchers.IO) {
+                                        repository.removeMember(groupId, targetMember.userId)
+                                    }
+                                    statusMessage = if (removed) {
+                                        "Member removed. Their registered devices have been revoked."
+                                    } else {
+                                        "That member is no longer active in this group."
+                                    }
+                                    memberToRemove = null
+                                } catch (error: Exception) {
+                                    errorMessage = error.message ?: "Could not remove the group member."
+                                } finally {
+                                    isBusy = false
+                                }
+                            }
+                        }
+                    ) { Text("Remove") }
+                },
+                dismissButton = {
+                    TextButton(
+                        enabled = !isBusy,
+                        onClick = { memberToRemove = null }
+                    ) { Text("Cancel") }
+                }
+            )
+        }
     }
 
     if (showMosaicOrderDialog && selectedGroup != null) {
@@ -1020,11 +1083,18 @@ private fun GroupSelector(group: SyncGroupEntity, selected: Boolean, onClick: ()
 }
 
 @Composable
-private fun MemberRow(member: SyncGroupMemberEntity) {
+private fun MemberRow(
+    member: SyncGroupMemberEntity,
+    canRemove: Boolean,
+    onRemove: () -> Unit
+) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text("Group member", style = MaterialTheme.typography.bodyMedium)
             Text("Account ID ${member.userId.take(8)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (canRemove) {
+            TextButton(onClick = onRemove) { Text("Remove") }
         }
         Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
             Text(member.role.uppercase(), modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)

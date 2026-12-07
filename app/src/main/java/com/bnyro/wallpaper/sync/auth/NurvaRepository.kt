@@ -669,6 +669,26 @@ class NurvaRepository(context: Context) {
         return revoked
     }
 
+    suspend fun removeMember(groupId: String, targetUserId: String): Boolean {
+        val session = validSession()
+        require(targetUserId != session.userId) {
+            "You cannot remove yourself from the group."
+        }
+        val identity = localIdentity(session.userId, groupId)
+        val raw = rpc(
+            "nurva_remove_member",
+            JSONObject()
+                .put("p_group", groupId)
+                .put("p_user", targetUserId)
+                .put("p_requester", identity.deviceId)
+                .put("p_secret", identity.secret),
+            session
+        )
+        val removed = raw.trim().equals("true", ignoreCase = true)
+        if (removed) refreshGroup(groupId)
+        return removed
+    }
+
     fun currentDeviceId(groupId: String): String? {
         val session = sessionStore.load() ?: return null
         return localIndex.deviceId(session.userId, groupId)
