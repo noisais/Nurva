@@ -13,6 +13,6 @@ dependencyResolutionManagement {
         maven { url "https://jitpack.io" }
     }
 }
-rootProject.name = "Wall You"
+rootProject.name = "Nurva"
 include ':app'
 include ':wallpaper-apis'

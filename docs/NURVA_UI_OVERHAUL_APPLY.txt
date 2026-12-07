@@ -7,7 +7,7 @@ BASE COMMIT
 
 This ZIP is an overlay bundle. It contains only files to add or replace in the
 repository. It is not a source checkout and does not remove or rename other
-files. Existing package ID com.bnyro.wallpaper is intentionally preserved so
+files. Existing package ID com.nurva.app is intentionally preserved so
 this remains update-compatible with the current debug app.
 
 WHAT CHANGES

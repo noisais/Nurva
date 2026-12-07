@@ -19,11 +19,11 @@ fun buildConfigString(value: String): String =
     "\"${value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")}\""
 
 android {
-    namespace = "com.bnyro.wallpaper"
+    namespace = "com.nurva.app"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.bnyro.wallpaper"
+        applicationId = "com.nurva.app"
         minSdk = 24
         targetSdk = 36
         versionCode = 44
