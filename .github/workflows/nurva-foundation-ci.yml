@@ -6,11 +6,21 @@ on:
     paths:
       - "app/**"
       - "backend/**"
+      - "wallpaper-apis/**"
+      - "gradle/**"
+      - "gradle.properties"
+      - "settings.gradle"
+      - "build.gradle"
       - ".github/workflows/nurva-foundation-ci.yml"
   pull_request:
     paths:
       - "app/**"
       - "backend/**"
+      - "wallpaper-apis/**"
+      - "gradle/**"
+      - "gradle.properties"
+      - "settings.gradle"
+      - "build.gradle"
       - ".github/workflows/nurva-foundation-ci.yml"
 
 permissions:
@@ -124,6 +134,10 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f backend/supabase/migrations/202611130001_nurva_scheduled_theme_changes.sql
+      - name: Apply member management permissions migration
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f backend/supabase/migrations/202612040001_nurva_member_management.sql
       - name: Smoke-test group, invite, device permissions, revision, theme, schedule and revocation flows
         env:
           PGPASSWORD: postgres

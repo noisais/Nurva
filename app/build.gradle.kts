@@ -26,8 +26,8 @@ android {
         applicationId = "com.nurva.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 44
-        versionName = "0.1.0-alpha"
+        versionCode = 45
+        versionName = "0.2.0-alpha"
 
         // Publishable/anon client key only. A Supabase secret/service-role key must never be embedded in an APK.
         buildConfigField("String", "NURVA_SUPABASE_URL", buildConfigString(nurvaConfigValue("NURVA_SUPABASE_URL")))
