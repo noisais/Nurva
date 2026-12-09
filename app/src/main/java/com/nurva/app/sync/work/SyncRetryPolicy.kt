@@ -12,4 +12,15 @@ object SyncRetryPolicy {
         val delay = if (baseDelayMs > Long.MAX_VALUE / multiplier) Long.MAX_VALUE else baseDelayMs * multiplier
         return delay.coerceAtMost(maxDelayMs)
     }
+
+    /** Returns a persisted retry deadline, saturating rather than overflowing. */
+    fun nextAttemptAtMillis(
+        nowMillis: Long,
+        attemptsAlreadyMade: Int,
+        baseDelayMs: Long = DEFAULT_BASE_DELAY_MS,
+        maxDelayMs: Long = DEFAULT_MAX_DELAY_MS
+    ): Long {
+        val delay = delayMillis(attemptsAlreadyMade, baseDelayMs, maxDelayMs)
+        return if (nowMillis > Long.MAX_VALUE - delay) Long.MAX_VALUE else nowMillis + delay
+    }
 }

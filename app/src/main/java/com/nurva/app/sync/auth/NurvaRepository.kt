@@ -17,6 +17,7 @@ import com.nurva.app.sync.db.SyncThemeEntity
 import com.nurva.app.sync.db.SyncThemeItemEntity
 import com.nurva.app.sync.db.SyncWallpaperRevisionEntity
 import com.nurva.app.sync.security.DeviceCredentialStore
+import com.nurva.app.sync.work.SyncRetryPolicy
 import com.nurva.app.util.WallpaperHelper
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -548,11 +549,16 @@ class NurvaRepository(context: Context) {
                 applyLatestWallpaper(groupId)
                 dao.completeOperation(operation.operationId)
             } catch (error: Exception) {
-                // Persist the failed operation as immediately due. WorkManager owns the
-                // exponential delay and waits for CONNECTED before attempting it again.
+                // Persist per-operation backoff so another worker or an immediate sync
+                // cannot bypass this operation's retry schedule.
+                val failedAt = System.currentTimeMillis()
+                val nextAttemptAt = SyncRetryPolicy.nextAttemptAtMillis(
+                    nowMillis = failedAt,
+                    attemptsAlreadyMade = operation.attempts
+                )
                 dao.recordRetry(
                     operation.operationId,
-                    System.currentTimeMillis(),
+                    nextAttemptAt,
                     error.message?.take(500)
                 )
                 throw error
