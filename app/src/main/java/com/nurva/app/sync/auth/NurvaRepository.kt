@@ -1176,7 +1176,7 @@ class NurvaRepository(context: Context) {
         clearLocalGroupData(session.userId, groupId, identity.deviceId)
     }
 
-    fun deleteAccount(currentPassword: String) {
+    suspend fun deleteAccount(currentPassword: String) {
         require(currentPassword.isNotBlank()) { "Enter your current password to delete your account." }
         val current = validSession()
         val authenticatedSession = signIn(current.email, currentPassword)

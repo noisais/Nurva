@@ -25,32 +25,32 @@ object NurvaMigrations {
             db.execSQL("""CREATE TABLE IF NOT EXISTS `nurva_sync_outbox` (`operationId` TEXT NOT NULL, `groupId` TEXT NOT NULL, `operationType` TEXT NOT NULL, `payloadJson` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `attempts` INTEGER NOT NULL, `nextAttemptAt` INTEGER NOT NULL, `lastError` TEXT, PRIMARY KEY(`operationId`))""")
             db.execSQL("CREATE INDEX IF NOT EXISTS `index_nurva_sync_outbox_groupId_nextAttemptAt` ON `nurva_sync_outbox` (`groupId`, `nextAttemptAt`)")
         }
+    }
 
-        val MIGRATION_4_5 = object : Migration(4, 5) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL(
-                    """CREATE TABLE IF NOT EXISTS `nurva_upload_jobs` (
-                        `jobId` TEXT NOT NULL,
-                        `groupId` TEXT NOT NULL,
-                        `userId` TEXT NOT NULL,
-                        `stagedFilePath` TEXT NOT NULL,
-                        `mimeType` TEXT NOT NULL,
-                        `title` TEXT,
-                        `mosaic` INTEGER NOT NULL,
-                        `mosaicDeviceOrderJson` TEXT,
-                        `status` TEXT NOT NULL,
-                        `progress` REAL NOT NULL,
-                        `attempts` INTEGER NOT NULL,
-                        `lastError` TEXT,
-                        `createdAt` INTEGER NOT NULL,
-                        `updatedAt` INTEGER NOT NULL,
-                        PRIMARY KEY(`jobId`)
-                    )"""
-                )
-                db.execSQL(
-                    "CREATE INDEX IF NOT EXISTS `index_nurva_upload_jobs_groupId_updatedAt` ON `nurva_upload_jobs` (`groupId`, `updatedAt`)"
-                )
-            }
+    val MIGRATION_4_5 = object : Migration(4, 5) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """CREATE TABLE IF NOT EXISTS `nurva_upload_jobs` (
+                    `jobId` TEXT NOT NULL,
+                    `groupId` TEXT NOT NULL,
+                    `userId` TEXT NOT NULL,
+                    `stagedFilePath` TEXT NOT NULL,
+                    `mimeType` TEXT NOT NULL,
+                    `title` TEXT,
+                    `mosaic` INTEGER NOT NULL,
+                    `mosaicDeviceOrderJson` TEXT,
+                    `status` TEXT NOT NULL,
+                    `progress` REAL NOT NULL,
+                    `attempts` INTEGER NOT NULL,
+                    `lastError` TEXT,
+                    `createdAt` INTEGER NOT NULL,
+                    `updatedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`jobId`)
+                )"""
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_nurva_upload_jobs_groupId_updatedAt` ON `nurva_upload_jobs` (`groupId`, `updatedAt`)"
+            )
         }
     }
 }
