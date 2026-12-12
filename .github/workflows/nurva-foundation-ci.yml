@@ -74,7 +74,7 @@ jobs:
       - name: Type-check Edge Functions
         run: deno check backend/supabase/functions/sign-wallpaper-upload/index.ts backend/supabase/functions/sign-wallpaper-download/index.ts backend/supabase/functions/publish-wallpaper/index.ts backend/supabase/functions/delete-group/index.ts backend/supabase/functions/delete-account/index.ts
       - name: Test supported image signatures
-        run: deno test backend/supabase/functions/_shared/imageInspection_test.ts
+        run: deno test backend/supabase/functions/_shared/imageInspection_test.ts backend/supabase/functions/_shared/mosaicValidation_test.ts
 
   database-migration:
     name: PostgreSQL schema and RPC smoke test
@@ -164,6 +164,10 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f backend/supabase/migrations/202612120006_nurva_push_notifications.sql
+      - name: Apply aspect-aware mosaic migration
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f backend/supabase/migrations/202612130001_nurva_aspect_aware_mosaic.sql
       - name: Smoke-test group, invite, device, account, ownership, deletion, revision, theme and schedule flows
         env:
           PGPASSWORD: postgres

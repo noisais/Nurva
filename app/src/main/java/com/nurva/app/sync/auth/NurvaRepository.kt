@@ -17,6 +17,8 @@ import com.nurva.app.sync.db.SyncScheduleEntity
 import com.nurva.app.sync.db.SyncThemeEntity
 import com.nurva.app.sync.db.SyncThemeItemEntity
 import com.nurva.app.sync.db.SyncWallpaperRevisionEntity
+import com.nurva.app.sync.mosaic.MosaicDevicePlacement
+import com.nurva.app.sync.mosaic.MosaicGeometry
 import com.nurva.app.sync.security.DeviceCredentialStore
 import com.nurva.app.sync.work.SyncRetryPolicy
 import com.nurva.app.util.WallpaperHelper
@@ -576,7 +578,14 @@ class NurvaRepository(context: Context) {
                 dimensions.outWidth.toLong() * dimensions.outHeight <= MAX_IMAGE_PIXELS
         ) { "This image is too large. Nurva allows up to 60 million pixels." }
 
-        val mosaicTiles = if (job.mosaic) buildMosaicTiles(job.groupId, mosaicDeviceOrder) else null
+        val mosaicTiles = if (job.mosaic) {
+            buildMosaicTiles(
+                groupId = job.groupId,
+                requestedDeviceOrder = mosaicDeviceOrder,
+                sourceWidth = dimensions.outWidth,
+                sourceHeight = dimensions.outHeight,
+            )
+        } else null
         val assetId = UUID.randomUUID().toString()
         val signedUpload = requestJson(
             "/functions/v1/sign-wallpaper-upload",
@@ -1016,26 +1025,43 @@ class NurvaRepository(context: Context) {
 
     private suspend fun buildMosaicTiles(
         groupId: String,
-        requestedDeviceOrder: List<String>?
+        requestedDeviceOrder: List<String>?,
+        sourceWidth: Int,
+        sourceHeight: Int,
     ): JSONArray {
         val devices = orderMosaicDevices(dao.getActiveDevices(groupId), requestedDeviceOrder)
         val metrics = appContext.resources.displayMetrics
         val outputWidth = metrics.widthPixels.coerceIn(1, 10_000)
         val outputHeight = metrics.heightPixels.coerceIn(1, 10_000)
+        val tiles = MosaicGeometry.planTiles(
+            rows = 1,
+            columns = devices.size,
+            sourceWidth = sourceWidth,
+            sourceHeight = sourceHeight,
+            devices = devices.mapIndexed { index, device ->
+                MosaicDevicePlacement(
+                    deviceId = device.deviceId,
+                    row = 0,
+                    column = index,
+                    outputWidth = outputWidth,
+                    outputHeight = outputHeight,
+                )
+            },
+        )
         return JSONArray().apply {
-            devices.forEachIndexed { index, device ->
+            tiles.forEach { tile ->
                 put(
                     JSONObject()
-                        .put("deviceId", device.deviceId)
-                        .put("tileIndex", index)
-                        .put("rowIndex", 0)
-                        .put("columnIndex", index)
-                        .put("cropLeft", index.toDouble() / devices.size)
-                        .put("cropTop", 0.0)
-                        .put("cropRight", (index + 1).toDouble() / devices.size)
-                        .put("cropBottom", 1.0)
-                        .put("outputWidth", outputWidth)
-                        .put("outputHeight", outputHeight)
+                        .put("deviceId", tile.deviceId)
+                        .put("tileIndex", tile.tileIndex)
+                        .put("rowIndex", tile.rowIndex)
+                        .put("columnIndex", tile.columnIndex)
+                        .put("cropLeft", tile.cropLeft.toDouble())
+                        .put("cropTop", tile.cropTop.toDouble())
+                        .put("cropRight", tile.cropRight.toDouble())
+                        .put("cropBottom", tile.cropBottom.toDouble())
+                        .put("outputWidth", tile.outputWidth)
+                        .put("outputHeight", tile.outputHeight)
                 )
             }
         }

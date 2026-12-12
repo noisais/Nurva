@@ -86,9 +86,9 @@ BEGIN
     group_id,owner_device,owner_id,mosaic_asset_id,repeat('d',64),'image/png',24,8,4,'Panorama test',
     jsonb_build_array(
       jsonb_build_object('deviceId',owner_device::text,'tileIndex',0,'rowIndex',0,'columnIndex',0,
-        'cropLeft',0,'cropTop',0,'cropRight',0.5,'cropBottom',1,'outputWidth',1080,'outputHeight',2400),
+        'cropLeft',0.275,'cropTop',0,'cropRight',0.5,'cropBottom',1,'outputWidth',1080,'outputHeight',2400),
       jsonb_build_object('deviceId',member_device::text,'tileIndex',1,'rowIndex',0,'columnIndex',1,
-        'cropLeft',0.5,'cropTop',0,'cropRight',1,'cropBottom',1,'outputWidth',1440,'outputHeight',3200)
+        'cropLeft',0.5,'cropTop',0,'cropRight',0.725,'cropBottom',1,'outputWidth',1440,'outputHeight',3200)
     )
   );
   IF (mosaic_published->>'revision')::bigint<>2 OR mosaic_published->>'mosaic'<>'true' THEN

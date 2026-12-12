@@ -27,6 +27,26 @@ class MosaicGeometryTest {
         assertTrue(tiles.last().cropRight < 1f)
     }
 
+    @Test fun portraitImageIsCenterCroppedVerticallyForHorizontalScreens() {
+        val tiles = MosaicGeometry.planTiles(1, 2, 1000, 2400, (0..1).map {
+            MosaicDevicePlacement("p$it", 0, it, 1080, 2400)
+        })
+        assertEquals(0f, tiles.first().cropLeft)
+        assertEquals(1f, tiles.last().cropRight)
+        assertTrue(tiles.first().cropTop > 0f)
+        assertTrue(tiles.first().cropBottom < 1f)
+        assertEquals(tiles.first().cropTop, tiles.last().cropTop)
+        assertEquals(tiles.first().cropBottom, tiles.last().cropBottom)
+    }
+
+    @Test fun plannerSupportsMaximumDeviceCount() {
+        val tiles = MosaicGeometry.planTiles(1, 100, 10000, 2000, (0 until 100).map {
+            MosaicDevicePlacement("p$it", 0, it, 1080, 2400)
+        })
+        assertEquals(100, tiles.size)
+        assertEquals(99, tiles.last().tileIndex)
+    }
+
     @Test fun duplicateCellsAreRejected() {
         assertThrows(IllegalArgumentException::class.java) {
             MosaicGeometry.plan("g", 1, 1, 2, 1000, 1000, listOf(

@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -130,6 +131,10 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
     var groupToDelete by remember(selectedGroupId) { mutableStateOf<SyncGroupEntity?>(null) }
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
     var mosaicDeviceOrder by remember { mutableStateOf(emptyList<String>()) }
+    var mosaicDeviceNames by remember { mutableStateOf(emptyMap<String, String>()) }
+    var pendingMosaicUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingMosaicGroupId by remember { mutableStateOf("") }
+    var showMosaicPreviewDialog by remember { mutableStateOf(false) }
     var isBusy by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf("") }
     var statusMessage by remember { mutableStateOf("") }
@@ -140,6 +145,31 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
     var scheduleDaysMask by rememberSaveable(selectedGroupId) { mutableStateOf(127) }
     var scheduleThemeMenuExpanded by remember { mutableStateOf(false) }
 
+    fun queueWallpaperUpload(uri: Uri, groupId: String, useMosaic: Boolean) {
+        scope.launch {
+            isBusy = true
+            errorMessage = ""
+            statusMessage = ""
+            try {
+                val jobId = withContext(Dispatchers.IO) {
+                    repository.enqueueWallpaperUpload(
+                        groupId, uri, mosaic = useMosaic,
+                        mosaicDeviceOrder = mosaicDeviceOrder.takeIf { useMosaic }
+                    )
+                }
+                NurvaWallpaperUploadWorker.enqueue(context, jobId)
+                statusMessage = if (useMosaic) "Panorama upload queued. It will resume after network interruptions."
+                else "Wallpaper upload queued. It will resume after network interruptions."
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                errorMessage = error.message ?: "Could not publish wallpaper."
+            } finally {
+                isBusy = false
+            }
+        }
+    }
+
     val wallpaperPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -147,27 +177,12 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
         val useMosaic = publishAsMosaic
         publishAsMosaic = false
         if (uri != null && groupId.isNotBlank()) {
-            scope.launch {
-                isBusy = true
-                errorMessage = ""
-                statusMessage = ""
-                try {
-                    val jobId = withContext(Dispatchers.IO) {
-                        repository.enqueueWallpaperUpload(
-                            groupId, uri, mosaic = useMosaic,
-                            mosaicDeviceOrder = mosaicDeviceOrder.takeIf { useMosaic }
-                        )
-                    }
-                    NurvaWallpaperUploadWorker.enqueue(context, jobId)
-                    statusMessage = if (useMosaic) "Panorama upload queued. It will resume after network interruptions."
-                    else "Wallpaper upload queued. It will resume after network interruptions."
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: Exception) {
-                    errorMessage = error.message ?: "Could not publish wallpaper."
-                } finally {
-                    isBusy = false
-                }
+            if (useMosaic) {
+                pendingMosaicUri = uri
+                pendingMosaicGroupId = groupId
+                showMosaicPreviewDialog = true
+            } else {
+                queueWallpaperUpload(uri, groupId, useMosaic = false)
             }
         }
     }
@@ -715,6 +730,7 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
                         enabled = !isBusy && activeDevices.size in 2..100 && signedInUserRole in setOf("owner", "admin", "editor"),
                         onClick = {
                             mosaicDeviceOrder = activeDevices.map { it.deviceId }
+                            mosaicDeviceNames = activeDevices.associate { it.deviceId to it.displayName }
                             showMosaicOrderDialog = true
                         }
                     ) { Text("Arrange panorama · ${activeDevices.size} devices") }
@@ -1703,6 +1719,32 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
                 wallpaperPicker.launch(arrayOf("image/jpeg", "image/png", "image/webp"))
             }
         )
+    }
+
+    if (showMosaicPreviewDialog) {
+        val uri = pendingMosaicUri
+        if (uri != null) {
+            NurvaMosaicPreviewDialog(
+                imageUri = uri,
+                orderedDeviceNames = mosaicDeviceOrder.mapIndexed { index, id ->
+                    mosaicDeviceNames[id] ?: "Device ${index + 1}"
+                },
+                screenAspectRatio = context.resources.displayMetrics.let { metrics ->
+                    metrics.widthPixels.toFloat() / metrics.heightPixels.coerceAtLeast(1)
+                },
+                onDismiss = {
+                    showMosaicPreviewDialog = false
+                    pendingMosaicUri = null
+                    pendingMosaicGroupId = ""
+                },
+                onConfirm = {
+                    showMosaicPreviewDialog = false
+                    pendingMosaicUri = null
+                    queueWallpaperUpload(uri, pendingMosaicGroupId, useMosaic = true)
+                    pendingMosaicGroupId = ""
+                },
+            )
+        }
     }
 }
 
