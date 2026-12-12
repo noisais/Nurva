@@ -35,7 +35,8 @@ class SecureSessionStore(context: Context) {
                     refreshToken = json.getString("refreshToken"),
                     expiresAtEpochSeconds = json.getLong("expiresAt"),
                     userId = json.getString("userId"),
-                    email = json.optString("email")
+                    email = json.optString("email"),
+                    displayName = json.optString("displayName")
                 )
             } finally {
                 clearText.fill(0)
@@ -53,6 +54,7 @@ class SecureSessionStore(context: Context) {
             .put("expiresAt", session.expiresAtEpochSeconds)
             .put("userId", session.userId)
             .put("email", session.email)
+            .put("displayName", session.displayName)
             .toString()
             .toByteArray(Charsets.UTF_8)
         try {
@@ -109,5 +111,6 @@ data class AuthSession(
     val refreshToken: String,
     val expiresAtEpochSeconds: Long,
     val userId: String,
-    val email: String
+    val email: String,
+    val displayName: String = ""
 )

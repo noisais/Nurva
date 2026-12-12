@@ -14,7 +14,7 @@ object DatabaseHolder {
             AppDatabase::class.java,
             DATABASE_NAME
         )
-            .addMigrations(NurvaMigrations.MIGRATION_3_4)
+            .addMigrations(NurvaMigrations.MIGRATION_3_4, NurvaMigrations.MIGRATION_4_5)
             .build()
     }
 }

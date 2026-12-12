@@ -13,6 +13,8 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.nurva.app.sync.auth.NurvaRepository
+import com.nurva.app.util.NurvaNotifications
+import kotlinx.coroutines.CancellationException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -31,8 +33,15 @@ class NurvaSyncWorker(
         return try {
             repository.syncAndApplyAvailableWallpapers()
             Result.success()
+        } catch (error: CancellationException) {
+            throw error
         } catch (error: Exception) {
             Log.w(TAG, "Nurva background sync failed; WorkManager will retry.", error)
+            NurvaNotifications.showSync(
+                applicationContext,
+                "Nurva sync needs attention",
+                error.message?.take(180) ?: "Wallpaper synchronization could not finish."
+            )
             Result.retry()
         }
     }

@@ -38,8 +38,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import com.nurva.app.db.DatabaseHolder
 import com.nurva.app.sync.auth.NurvaRepository
+import com.nurva.app.ui.components.NurvaOfflineBanner
+import com.nurva.app.ui.components.rememberNurvaOnlineState
+import com.nurva.app.util.NurvaSyncWorker
 
 @Composable
 fun NurvaHomePage(
@@ -58,6 +62,7 @@ fun NurvaHomePage(
         if (userId == null) emptyList() else allGroups.filter { it.groupId in repository.localGroupIds(userId) }
     }
     val visibleQueued = if (session == null) 0 else queued
+    val isOnline by rememberNurvaOnlineState()
 
     Column(
         modifier = Modifier
@@ -66,6 +71,9 @@ fun NurvaHomePage(
             .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
+        if (!isOnline) {
+            NurvaOfflineBanner(onRetry = { NurvaSyncWorker.enqueueNow(context) })
+        }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 text = "YOUR SCREENS,\nCONNECTED.",
@@ -192,25 +200,53 @@ private fun ActionCard(
     action: String,
     onClick: () -> Unit
 ) {
+    val wideLayout = LocalConfiguration.current.screenWidthDp >= 600
     Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp)) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
-                Icon(
-                    icon,
-                    contentDescription = null,
-                    modifier = Modifier.padding(13.dp),
-                    tint = MaterialTheme.colorScheme.onSecondaryContainer
-                )
+        if (wideLayout) {
+            Row(
+                modifier = Modifier.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+                    Icon(
+                        icon,
+                        contentDescription = null,
+                        modifier = Modifier.padding(13.dp),
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                OutlinedButton(onClick = onClick) { Text(action) }
             }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+                        Icon(
+                            icon,
+                            contentDescription = null,
+                            modifier = Modifier.padding(13.dp),
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = onClick) { Text(action) }
             }
-            OutlinedButton(onClick = onClick) { Text(action) }
         }
     }
 }

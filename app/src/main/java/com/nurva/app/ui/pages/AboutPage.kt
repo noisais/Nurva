@@ -80,7 +80,7 @@ fun AboutPage() {
                 }
                 OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { openUrl("https://github.com/you-apps/WallYou") }) {
                     Icon(Icons.Default.Favorite, contentDescription = null)
-                    Text("Wall You upstream project")
+                    Text("Open-source attribution")
                 }
             }
         }
@@ -90,7 +90,7 @@ fun AboutPage() {
                 Icon(Icons.Default.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Text("Built on open source", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text(
-                    "Nurva retains the GPL-3.0 obligations and attribution for the Wall You code it builds upon. Wallpaper browsing remains part of the app while the shared-device experience is developed.",
+                    "Nurva retains the GPL-3.0 obligations and attribution for upstream Wall You code. Wallpaper discovery complements Nurva's private shared-wallpaper experience.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall
                 )

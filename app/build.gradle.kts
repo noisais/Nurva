@@ -17,17 +17,38 @@ fun nurvaConfigValue(name: String): String =
         ?: nurvaLocalProperties.getProperty(name).orEmpty()
 fun buildConfigString(value: String): String =
     "\"${value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")}\""
+val releaseSigningStoreFile = providers.environmentVariable("NURVA_SIGNING_STORE_FILE").orNull
+val releaseSigningStorePassword = providers.environmentVariable("NURVA_SIGNING_STORE_PASSWORD").orNull
+val releaseSigningKeyAlias = providers.environmentVariable("NURVA_SIGNING_KEY_ALIAS").orNull
+val releaseSigningKeyPassword = providers.environmentVariable("NURVA_SIGNING_KEY_PASSWORD").orNull
+val releaseSigningConfigured = listOf(
+    releaseSigningStoreFile,
+    releaseSigningStorePassword,
+    releaseSigningKeyAlias,
+    releaseSigningKeyPassword
+).all { !it.isNullOrBlank() }
 
 android {
     namespace = "com.nurva.app"
     compileSdk = 37
 
+    signingConfigs {
+        if (releaseSigningConfigured) {
+            create("release") {
+                storeFile = file(requireNotNull(releaseSigningStoreFile))
+                storePassword = requireNotNull(releaseSigningStorePassword)
+                keyAlias = requireNotNull(releaseSigningKeyAlias)
+                keyPassword = requireNotNull(releaseSigningKeyPassword)
+            }
+        }
+    }
+
     defaultConfig {
         applicationId = "com.nurva.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 45
-        versionName = "0.2.0-alpha"
+        versionCode = 100
+        versionName = "1.0.0"
 
         // Publishable/anon client key only. A Supabase secret/service-role key must never be embedded in an APK.
         buildConfigField("String", "NURVA_SUPABASE_URL", buildConfigString(nurvaConfigValue("NURVA_SUPABASE_URL")))
@@ -55,6 +76,9 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            if (releaseSigningConfigured) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                     getDefaultProguardFile("proguard-android-optimize.txt"),
                     "proguard-rules.pro"

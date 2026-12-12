@@ -10,6 +10,7 @@ The Android group flow uses Supabase Auth (email + password) and the existing Nu
 4. Apply the migrations in order:
    - `backend/supabase/migrations/202611010001_nurva_sync.sql`
    - `backend/supabase/migrations/202611010002_nurva_device_roster_permissions.sql`
+   - Then apply every later numbered Nurva migration from `202611020001` through `202612120006` in filename order.
 5. In **Project Settings → API Keys** (or the project's Connect dialog), copy the Project URL and the **Publishable key**. Do not copy a Secret key.
 
 The first migration creates the group, membership, device, invite, and RPC schema. The second migration adds each device's user ID and effective group role to the sync-state response used by the Android device roster.

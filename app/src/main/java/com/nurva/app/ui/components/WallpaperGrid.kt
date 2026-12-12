@@ -115,7 +115,7 @@ fun WallpaperGrid(
                         // bitmaps that get applied, and decoding every tile that way stutters
                         AsyncImage(
                             model = wallpaper.preview,
-                            contentDescription = null,
+                            contentDescription = wallpaper.title?.takeIf { it.isNotBlank() } ?: "Wallpaper preview",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
                         )
@@ -126,7 +126,7 @@ fun WallpaperGrid(
                             onClick = { toggleLiked() }) {
                             Icon(
                                 imageVector = if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                                contentDescription = null
+                                contentDescription = if (liked) "Remove wallpaper from favorites" else "Add wallpaper to favorites"
                             )
                         }
                     }

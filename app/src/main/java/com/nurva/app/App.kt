@@ -28,6 +28,11 @@ import com.nurva.app.db.DatabaseHolder
 import com.nurva.app.util.Preferences
 import com.nurva.app.util.NurvaSyncWorker
 import com.nurva.app.util.WallpaperApiWrapper
+import com.nurva.app.util.NurvaNotifications
+import com.nurva.app.util.NurvaWallpaperUploadWorker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import net.youapps.wallpaper_apis.RetrofitHelper
 import net.youapps.wallpaper_apis.bi.BingApi
 import net.youapps.wallpaper_apis.im.ImgthApi
@@ -53,7 +58,11 @@ class App : Application(), SingletonImageLoader.Factory {
         Preferences.init(this)
 
         DatabaseHolder.create(this)
+        NurvaNotifications.createChannels(this)
         NurvaSyncWorker.schedulePeriodic(this)
+        CoroutineScope(Dispatchers.IO).launch {
+            NurvaWallpaperUploadWorker.enqueueRecoverable(this@App)
+        }
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {

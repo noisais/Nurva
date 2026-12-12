@@ -20,17 +20,17 @@
 
 ## What is Nurva?
 
-Nurva is a social wallpaper synchronization platform that brings people closer through their device screens.
+Nurva is a shared wallpaper space for people and Android devices that belong together.
 
-Create a private group with the people who matter to you. Share a wallpaper, and let everyone in the group receive the same visual experience — wherever they are.
+Create a private group, invite the people who matter to you, and share a wallpaper across your devices — wherever everyone is.
 
-Whether you're together or thousands of kilometres apart, Nurva helps you share something meaningful every time you look at your phone.
+Whether you're together or far apart, Nurva brings a little more of your people to every screen.
 
-**One group. One shared visual experience. Anywhere.**
+**Every screen. In sync.**
 
 ## Who is Nurva for?
 
-Nurva is designed for everyone:
+Nurva is designed for people who want their devices to feel connected:
 
 - **Couples:** Share wallpapers and meaningful moments, even across distances.
 - **Friends:** Give your group a shared identity.
@@ -39,7 +39,7 @@ Nurva is designed for everyone:
 
 ## Core features
 
-Nurva is being developed around the following capabilities:
+Nurva brings wallpaper discovery together with private group sharing:
 
 | Feature | Description |
 |---|---|
@@ -56,7 +56,7 @@ Nurva is being developed around the following capabilities:
 | Mosaic wallpapers | Combine images into shared visual compositions |
 | Member management | Manage group membership and permissions |
 
-*Features are under active development. Availability and completeness may vary between branches.*
+*Nurva is in pre-release development. Some cloud and background behaviors require a configured backend and device-level verification; see the acceptance matrix before relying on them.*
 
 ## How synchronization works
 
@@ -87,10 +87,8 @@ Nurva is built using modern Android and cloud technologies.
 | Room | Local database and synchronization state |
 | WorkManager | Background synchronization and retry handling |
 | Supabase Auth | User authentication |
-| Supabase PostgreSQL | Cloud database |
-| Supabase Realtime | Realtime update delivery |
-| Supabase Storage | Private wallpaper storage |
-| Supabase Edge Functions | Secure server-side operations |
+| Supabase PostgreSQL and RPC | Group, membership, device, and revision state |
+| Supabase Storage and Edge Functions | Private wallpaper transfer and validation |
 
 The backend is designed to support future clients beyond Android.
 
@@ -127,24 +125,22 @@ Local synchronization state and background workers help devices recover from int
 
 ## Project status
 
-Nurva is actively being developed.
+Nurva is an Android app in active pre-release development. The repository includes the Nurva identity, wallpaper discovery, Supabase-backed accounts and private groups, member/device management, wallpaper history, and local synchronization recovery.
 
-The repository currently contains the original Wall You application foundation alongside Nurva development work on feature branches.
+Nurva 1.0 is not yet a production release. The deployed backend, security policies, end-to-end recovery, real-device behavior, signed release, and Play Store assets still require verification. Track concrete acceptance work in [`docs/nurva-1.0-acceptance.md`](docs/nurva-1.0-acceptance.md) and the remaining implementation details in [`docs/feature-implementation-status.md`](docs/feature-implementation-status.md).
 
-The long-term objective is to deliver a complete, reliable consumer application.
+Product principles:
 
-Development priorities:
-
-- Complete the Android MVP.
-- Finalize authentication and group management.
-- Make synchronization reliable across networks.
-- Improve offline recovery and conflict handling.
-- Complete security and permission testing.
-- Refine the user interface and onboarding.
-- Prepare for Google Play release.
-- Expand to iOS and additional platforms.
+- Keep shared wallpaper changes private to invited groups.
+- Make synchronization recover safely after offline periods.
+- Be clear about Android background limits and device permissions.
+- Validate the core experience before adding subscriptions or social features.
 
 No production release is currently announced.
+
+## Brand identity
+
+Nurva uses a deep midnight, lavender, and teal visual palette with a paired-device mark. Keep the product name as **Nurva**, retain required upstream open-source attribution, and follow [`docs/nurva-brand.md`](docs/nurva-brand.md) when adding product, store, or marketing assets.
 
 ## Getting started
 

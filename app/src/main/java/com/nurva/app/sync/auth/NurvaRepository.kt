@@ -12,12 +12,16 @@ import com.nurva.app.sync.db.SyncGroupEntity
 import com.nurva.app.sync.db.SyncGroupMemberEntity
 import com.nurva.app.sync.db.MosaicTileAssignmentEntity
 import com.nurva.app.sync.db.SyncOutboxEntity
+import com.nurva.app.sync.db.NurvaUploadJobEntity
 import com.nurva.app.sync.db.SyncScheduleEntity
 import com.nurva.app.sync.db.SyncThemeEntity
 import com.nurva.app.sync.db.SyncThemeItemEntity
 import com.nurva.app.sync.db.SyncWallpaperRevisionEntity
 import com.nurva.app.sync.security.DeviceCredentialStore
+import com.nurva.app.sync.work.SyncRetryPolicy
 import com.nurva.app.util.WallpaperHelper
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -34,6 +38,19 @@ import java.util.UUID
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+data class CreatedNurvaInvite(val id: String, val link: String)
+data class NurvaInvite(
+    val id: String,
+    val role: String,
+    val expiresAt: Instant,
+    val maxUses: Int,
+    val uses: Int,
+    val revokedAt: Instant?,
+    val createdAt: Instant
+)
 
 /** Small, password-auth + RPC client. It never embeds or accepts a Supabase secret/service-role key. */
 class NurvaRepository(context: Context) {
@@ -51,6 +68,7 @@ class NurvaRepository(context: Context) {
 
     private val baseUrl = BuildConfig.NURVA_SUPABASE_URL.trim().trimEnd('/')
     private val publishableKey = BuildConfig.NURVA_SUPABASE_PUBLISHABLE_KEY.trim()
+    private var pendingRecoverySession: AuthSession? = null
 
     fun isConfigured(): Boolean =
         baseUrl.startsWith("https://") && publishableKey.startsWith("sb_publishable_")
@@ -80,6 +98,98 @@ class NurvaRepository(context: Context) {
         return adoptSession(response) ?: error("No session was returned. Confirm your email, then sign in again.")
     }
 
+    fun requestPasswordRecovery(email: String) {
+        requireConfiguration()
+        val normalizedEmail = email.trim()
+        require(normalizedEmail.isNotBlank()) { "Enter the email address for your Nurva account." }
+        requestText(
+            path = "/auth/v1/recover",
+            body = JSONObject().put("email", normalizedEmail),
+            bearer = null
+        )
+    }
+
+    fun completePasswordRecovery(email: String, code: String, newPassword: String) {
+        requireConfiguration()
+        val normalizedEmail = email.trim()
+        val normalizedCode = code.trim()
+        require(normalizedEmail.isNotBlank()) { "Enter the email address for your Nurva account." }
+        require(normalizedCode.isNotBlank()) { "Enter the recovery code from your email." }
+        require(newPassword.length >= 8) { "Choose a password with at least 8 characters." }
+        val pendingSession = pendingRecoverySession
+        if (pendingSession != null) {
+            require(pendingSession.email.equals(normalizedEmail, ignoreCase = true)) {
+                "The recovery code belongs to a different email address."
+            }
+        }
+        val recoverySession = pendingSession
+            ?: sessionStore.load()
+                ?.takeIf { it.email.equals(normalizedEmail, ignoreCase = true) }
+                ?.let { validSession() }
+            ?: run {
+                val response = requestJson(
+                    path = "/auth/v1/verify",
+                    body = JSONObject()
+                        .put("email", normalizedEmail)
+                        .put("token", normalizedCode)
+                        .put("type", "recovery"),
+                    bearer = null
+                )
+                (adoptSession(response) ?: error("The recovery code has expired. Request a new one."))
+                    .also { pendingRecoverySession = it }
+            }
+        requestPutText(
+            path = "/auth/v1/user",
+            body = JSONObject().put("password", newPassword),
+            bearer = recoverySession.accessToken
+        )
+        sessionStore.clear()
+        pendingRecoverySession = null
+    }
+
+    fun changePassword(currentPassword: String, newPassword: String) {
+        require(currentPassword.isNotBlank()) { "Enter your current password." }
+        require(newPassword.length >= 8) { "Choose a new password with at least 8 characters." }
+        val email = validSession().email
+        val session = signIn(email, currentPassword)
+        requestPutText(
+            path = "/auth/v1/user",
+            body = JSONObject().put("password", newPassword),
+            bearer = session.accessToken
+        )
+    }
+
+    fun registerPushDevice(groupId: String, provider: String, token: String) {
+        require(provider in setOf("fcm", "apns", "other")) { "Choose a supported push provider." }
+        require(token.trim().length >= 20) { "The push token is invalid." }
+        val session = validSession()
+        val identity = localIdentity(session.userId, groupId)
+        val registered = rpc(
+            "nurva_register_push_device",
+            JSONObject()
+                .put("p_device", identity.deviceId)
+                .put("p_secret", identity.secret)
+                .put("p_provider", provider)
+                .put("p_token", token.trim()),
+            session
+        ).trim().toBoolean()
+        check(registered) { "The push registration was not saved." }
+    }
+
+    fun unregisterPushDevice(groupId: String, provider: String) {
+        require(provider in setOf("fcm", "apns", "other")) { "Choose a supported push provider." }
+        val session = validSession()
+        val identity = localIdentity(session.userId, groupId)
+        rpc(
+            "nurva_unregister_push_device",
+            JSONObject()
+                .put("p_device", identity.deviceId)
+                .put("p_secret", identity.secret)
+                .put("p_provider", provider),
+            session
+        )
+    }
+
     fun signOut() {
         val session = sessionStore.load()
         try {
@@ -88,6 +198,7 @@ class NurvaRepository(context: Context) {
             }
         } finally {
             sessionStore.clear()
+            pendingRecoverySession = null
         }
     }
 
@@ -180,7 +291,7 @@ class NurvaRepository(context: Context) {
         return groupId
     }
 
-    fun createInvite(groupId: String, role: String): String {
+    fun createInvite(groupId: String, role: String): CreatedNurvaInvite {
         require(role == "editor" || role == "viewer") { "Choose editor or viewer access." }
         val session = validSession()
         val identity = localIdentity(session.userId, groupId)
@@ -198,12 +309,57 @@ class NurvaRepository(context: Context) {
         )
         val invite = JSONArray(raw).optJSONObject(0) ?: error("The server did not return an invitation.")
         val token = invite.getString("invite_token")
-        return Uri.Builder()
+        val link = Uri.Builder()
             .scheme("nurva")
             .authority("join")
             .appendQueryParameter("token", token)
-            .build()
-            .toString()
+            .build().toString()
+        return CreatedNurvaInvite(invite.getString("invite_id"), link)
+    }
+
+    fun revokeInvite(groupId: String, inviteId: String) {
+        val session = validSession()
+        val identity = localIdentity(session.userId, groupId)
+        val revoked = rpc(
+            "nurva_revoke_invite",
+            JSONObject()
+                .put("p_group", groupId)
+                .put("p_invite", inviteId)
+                .put("p_device", identity.deviceId)
+                .put("p_secret", identity.secret),
+            session
+        ).trim().toBoolean()
+        check(revoked) { "This invitation is already used, expired, or revoked." }
+    }
+
+    fun listInvites(groupId: String): List<NurvaInvite> {
+        val session = validSession()
+        val identity = localIdentity(session.userId, groupId)
+        val raw = rpc(
+            "nurva_list_invites",
+            JSONObject()
+                .put("p_group", groupId)
+                .put("p_device", identity.deviceId)
+                .put("p_secret", identity.secret),
+            session
+        )
+        val rows = JSONArray(raw)
+        return (0 until rows.length()).mapNotNull { index ->
+            val row = rows.optJSONObject(index) ?: return@mapNotNull null
+            val expiresAt = runCatching { Instant.parse(row.getString("expires_at")) }.getOrNull()
+                ?: return@mapNotNull null
+            val createdAt = runCatching { Instant.parse(row.getString("created_at")) }.getOrElse { Instant.EPOCH }
+            val revokedText = row.optString("revoked_at").takeIf { it.isNotBlank() && it != "null" }
+            NurvaInvite(
+                id = row.getString("invite_id"),
+                role = row.getString("role"),
+                expiresAt = expiresAt,
+                maxUses = row.optInt("max_uses", 1),
+                uses = row.optInt("uses", 0),
+                revokedAt = revokedText?.let { runCatching { Instant.parse(it) }.getOrNull() },
+                createdAt = createdAt
+            )
+        }
     }
 
     suspend fun refreshGroups() {
@@ -225,91 +381,280 @@ class NurvaRepository(context: Context) {
             session
         )
         persistSnapshot(groupId, JSONObject(stateText))
+        refreshWallpaperHistory(groupId)
+    }
+
+    suspend fun refreshWallpaperHistory(groupId: String) {
+        val session = validSession()
+        val identity = localIdentity(session.userId, groupId)
+        val raw = rpc(
+            "nurva_list_wallpaper_revisions",
+            JSONObject()
+                .put("p_group", groupId)
+                .put("p_device", identity.deviceId)
+                .put("p_secret", identity.secret),
+            session
+        )
+        val rows = JSONArray(raw)
+        for (index in 0 until rows.length()) {
+            val row = rows.optJSONObject(index) ?: continue
+            val revisionId = row.optString("revision_id").takeIf { it.isNotBlank() } ?: continue
+            val previous = dao.getRevision(groupId, revisionId)
+            dao.upsertRevision(
+                SyncWallpaperRevisionEntity(
+                    revisionId = revisionId,
+                    groupId = groupId,
+                    revision = row.getLong("revision"),
+                    createdByUserId = "",
+                    storagePath = row.getString("storage_path"),
+                    localFilePath = previous?.localFilePath,
+                    sha256 = row.getString("sha256"),
+                    mimeType = row.getString("mime_type"),
+                    byteSize = row.getLong("byte_size"),
+                    imageWidth = row.getInt("image_width"),
+                    imageHeight = row.getInt("image_height"),
+                    createdAt = runCatching { Instant.parse(row.getString("created_at")).toEpochMilli() }
+                        .getOrDefault(System.currentTimeMillis()),
+                    localState = previous?.localState ?: "pending_download"
+                )
+            )
+        }
     }
 
     /**
      * Uploads an image through a short-lived signed Storage capability, then asks the
      * publish Edge Function to verify its actual bytes and create the next group revision.
      */
-    suspend fun publishWallpaper(
+    suspend fun enqueueWallpaperUpload(
         groupId: String,
         imageUri: Uri,
         title: String? = null,
         mosaic: Boolean = false,
         mosaicDeviceOrder: List<String>? = null
+    ): String {
+        val session = validSession()
+        val mimeType = imageMimeType(imageUri)
+        val jobId = UUID.randomUUID().toString()
+        val stagingDirectory = File(appContext.noBackupFilesDir, "nurva-upload-jobs")
+        check(stagingDirectory.isDirectory || stagingDirectory.mkdirs()) { "Could not prepare private upload storage." }
+        val stagedFile = File(stagingDirectory, "$jobId.img")
+        try {
+            copyImageToFile(imageUri, stagedFile)
+            validateWallpaperFile(stagedFile)
+            val now = System.currentTimeMillis()
+            dao.upsertUploadJob(
+                NurvaUploadJobEntity(
+                    jobId = jobId,
+                    groupId = groupId,
+                    userId = session.userId,
+                    stagedFilePath = stagedFile.absolutePath,
+                    mimeType = mimeType,
+                    title = title?.trim()?.take(120),
+                    mosaic = mosaic,
+                    mosaicDeviceOrderJson = mosaicDeviceOrder?.let { JSONArray(it).toString() },
+                    status = UPLOAD_PENDING,
+                    progress = 0f,
+                    attempts = 0,
+                    lastError = null,
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
+            return jobId
+        } catch (error: Exception) {
+            stagedFile.delete()
+            throw error
+        }
+    }
+
+    suspend fun enqueueWallpaperRestore(groupId: String, revisionId: String): String {
+        val session = validSession()
+        val revision = dao.getRevision(groupId, revisionId)
+            ?: error("That wallpaper revision is not available. Refresh wallpaper history and retry.")
+        val source = downloadRevisionFile(groupId, revision)
+        val tiles = dao.getMosaicTiles(groupId, revision.revision)
+        val deviceOrder = tiles.sortedBy { it.tileIndex }.map { it.deviceId }
+        val jobId = UUID.randomUUID().toString()
+        val directory = File(appContext.noBackupFilesDir, "nurva-upload-jobs")
+        check(directory.isDirectory || directory.mkdirs()) { "Could not prepare private upload storage." }
+        val staged = File(directory, "$jobId.img")
+        try {
+            check(source.copyTo(staged, overwrite = false).length() == revision.byteSize) {
+                "The historical wallpaper could not be staged for restore."
+            }
+            val now = System.currentTimeMillis()
+            dao.upsertUploadJob(
+                NurvaUploadJobEntity(
+                    jobId = jobId,
+                    groupId = groupId,
+                    userId = session.userId,
+                    stagedFilePath = staged.absolutePath,
+                    mimeType = revision.mimeType,
+                    title = "Restored from revision ${revision.revision}",
+                    mosaic = tiles.isNotEmpty(),
+                    mosaicDeviceOrderJson = deviceOrder.takeIf { it.isNotEmpty() }?.let { JSONArray(it).toString() },
+                    status = UPLOAD_PENDING,
+                    progress = 0f,
+                    attempts = 0,
+                    lastError = null,
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
+            return jobId
+        } catch (error: Exception) {
+            staged.delete()
+            throw error
+        }
+    }
+
+    suspend fun processWallpaperUpload(jobId: String, onProgress: suspend (Float) -> Unit = {}): Long {
+        val job = dao.getUploadJob(jobId) ?: error("This wallpaper upload no longer exists.")
+        check(job.status != UPLOAD_CANCELLED) { "This wallpaper upload was cancelled." }
+        val stagedFile = File(job.stagedFilePath)
+        try {
+            check(validSession().userId == job.userId) { "Sign in to the account that started this upload to resume it." }
+            check(stagedFile.isFile) { "The saved wallpaper file is missing. Select it again to restart the upload." }
+            val orderJson = job.mosaicDeviceOrderJson?.let(::JSONArray)
+            val deviceOrder = orderJson?.let { array -> (0 until array.length()).map(array::getString) }
+            updateUploadJob(job.copy(status = UPLOAD_UPLOADING, attempts = job.attempts + 1, lastError = null))
+            val revision = publishWallpaperFile(job, stagedFile, deviceOrder) { progress ->
+                onProgress(progress)
+                updateUploadJob(job.copy(status = UPLOAD_UPLOADING, progress = progress, attempts = job.attempts + 1))
+            }
+            dao.deleteUploadJob(jobId)
+            stagedFile.delete()
+            return revision
+        } catch (error: CancellationException) {
+            val latest = dao.getUploadJob(jobId)
+            if (latest?.status == UPLOAD_CANCELLED) {
+                stagedFile.delete()
+                dao.deleteUploadJob(jobId)
+            } else if (latest != null) {
+                updateUploadJob(latest.copy(status = UPLOAD_PENDING, lastError = "Upload paused; it will resume when work restarts."))
+            }
+            throw error
+        } catch (error: Exception) {
+            val latest = dao.getUploadJob(jobId)
+            if (latest?.status != UPLOAD_CANCELLED && latest != null) {
+                updateUploadJob(
+                    latest.copy(
+                        status = UPLOAD_RETRYING,
+                        lastError = error.message?.take(180) ?: "Upload failed; retrying."
+                    )
+                )
+            }
+            throw error
+        }
+    }
+
+    suspend fun cancelWallpaperUpload(jobId: String) {
+        val job = dao.getUploadJob(jobId) ?: return
+        updateUploadJob(job.copy(status = UPLOAD_CANCELLED, lastError = null))
+        File(job.stagedFilePath).delete()
+        dao.deleteUploadJob(jobId)
+    }
+
+    suspend fun retryWallpaperUpload(jobId: String) {
+        val job = dao.getUploadJob(jobId) ?: error("This wallpaper upload no longer exists.")
+        check(File(job.stagedFilePath).isFile) { "The saved wallpaper file is missing. Select it again to restart the upload." }
+        updateUploadJob(job.copy(status = UPLOAD_PENDING, progress = 0f, lastError = null, updatedAt = System.currentTimeMillis()))
+    }
+
+    private suspend fun publishWallpaperFile(
+        job: NurvaUploadJobEntity,
+        imageFile: File,
+        mosaicDeviceOrder: List<String>?,
+        onProgress: suspend (Float) -> Unit
     ): Long {
         val session = validSession()
-        val identity = localIdentity(session.userId, groupId)
-        val mimeType = imageMimeType(imageUri)
-        val tempFile = File.createTempFile("nurva-upload-", ".img", appContext.cacheDir)
-        try {
-            copyImageToFile(imageUri, tempFile)
-            val dimensions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(tempFile.absolutePath, dimensions)
-            val width = dimensions.outWidth
-            val height = dimensions.outHeight
-            check(width in 1..30_000 && height in 1..30_000 && width.toLong() * height <= MAX_IMAGE_PIXELS) {
-                "This image is too large. Nurva allows up to 60 million pixels."
-            }
+        val identity = localIdentity(session.userId, job.groupId)
+        val dimensions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(imageFile.absolutePath, dimensions)
+        check(
+            dimensions.outWidth in 1..30_000 && dimensions.outHeight in 1..30_000 &&
+                dimensions.outWidth.toLong() * dimensions.outHeight <= MAX_IMAGE_PIXELS
+        ) { "This image is too large. Nurva allows up to 60 million pixels." }
 
-            // Generate the roster-ordered tile plan before upload. The server stores it
-            // in the same transaction that creates the revision, avoiding a full-image race.
-            val mosaicTiles = if (mosaic) buildMosaicTiles(groupId, mosaicDeviceOrder) else null
-            val assetId = UUID.randomUUID().toString()
-            val signedUpload = requestJson(
-                "/functions/v1/sign-wallpaper-upload",
-                JSONObject()
-                    .put("groupId", groupId)
-                    .put("deviceId", identity.deviceId)
-                    .put("deviceSecret", identity.secret)
-                    .put("assetId", assetId)
-                    .put("mimeType", mimeType),
-                session.accessToken
-            )
-            val uploadUrl = requireTrustedStorageUrl(signedUpload.getString("signedUrl"))
-            check(signedUpload.optString("token").isNotBlank()) {
-                "The server returned an invalid upload authorization."
-            }
-
-            val uploadRequest = Request.Builder()
-                .url(uploadUrl)
-                .put(tempFile.asRequestBody(mimeType.toMediaType()))
-                .header("apikey", publishableKey)
-                .header("Content-Type", mimeType)
-                .header("cache-control", "max-age=3600")
-                .header("x-upsert", "false")
-                .build()
-            http.newCall(uploadRequest).execute().use { response ->
-                check(response.isSuccessful) { "Wallpaper upload failed (HTTP ${response.code})." }
-            }
-
-            val publishBody = JSONObject()
-                .put("groupId", groupId)
+        val mosaicTiles = if (job.mosaic) buildMosaicTiles(job.groupId, mosaicDeviceOrder) else null
+        val assetId = UUID.randomUUID().toString()
+        val signedUpload = requestJson(
+            "/functions/v1/sign-wallpaper-upload",
+            JSONObject()
+                .put("groupId", job.groupId)
                 .put("deviceId", identity.deviceId)
                 .put("deviceSecret", identity.secret)
                 .put("assetId", assetId)
-                .put("mimeType", mimeType)
-                .put("title", title?.trim()?.take(120))
-            if (mosaicTiles != null) publishBody.put("mosaicTiles", mosaicTiles)
-            val published = requestJson(
-                "/functions/v1/publish-wallpaper",
-                publishBody,
-                session.accessToken
-            )
+                .put("mimeType", job.mimeType),
+            session.accessToken
+        )
+        val uploadUrl = requireTrustedStorageUrl(signedUpload.getString("signedUrl"))
+        check(signedUpload.optString("token").isNotBlank()) { "The server returned an invalid upload authorization." }
 
-            // The server has committed the revision. A failed follow-up read must not
-            // turn a successful publish into a misleading upload failure.
-            runCatching { refreshGroup(groupId) }
-            val publishedRevision = published.optLong("revision", 0L)
-            val currentRevision = dao.getGroup(groupId)?.currentRevision ?: 0L
-            val revision = maxOf(publishedRevision, currentRevision)
-            check(revision > 0L) {
-                "Wallpaper was published, but its revision could not be confirmed. Refresh the group."
-            }
-            return revision
-        } finally {
-            tempFile.delete()
+        onProgress(0.15f)
+        val uploadRequest = Request.Builder()
+            .url(uploadUrl)
+            .put(imageFile.asRequestBody(job.mimeType.toMediaType()))
+            .header("apikey", publishableKey)
+            .header("Content-Type", job.mimeType)
+            .header("cache-control", "max-age=3600")
+            .header("x-upsert", "false")
+            .build()
+        onProgress(0.55f)
+        executeCancellable(uploadRequest).use { response ->
+            check(response.isSuccessful) { "Wallpaper upload failed (HTTP ${response.code})." }
         }
+        onProgress(0.90f)
+
+        val publishBody = JSONObject()
+            .put("groupId", job.groupId)
+            .put("deviceId", identity.deviceId)
+            .put("deviceSecret", identity.secret)
+            .put("assetId", assetId)
+            .put("mimeType", job.mimeType)
+            .put("title", job.title)
+        if (mosaicTiles != null) publishBody.put("mosaicTiles", mosaicTiles)
+        val published = requestJson("/functions/v1/publish-wallpaper", publishBody, session.accessToken)
+        runCatching { refreshGroup(job.groupId) }
+        val revision = maxOf(published.optLong("revision", 0L), dao.getGroup(job.groupId)?.currentRevision ?: 0L)
+        check(revision > 0L) { "Wallpaper was published, but its revision could not be confirmed. Refresh the group." }
+        onProgress(1f)
+        return revision
+    }
+
+    private fun validateWallpaperFile(file: File) {
+        val dimensions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, dimensions)
+        check(
+            dimensions.outWidth in 1..30_000 && dimensions.outHeight in 1..30_000 &&
+                dimensions.outWidth.toLong() * dimensions.outHeight <= MAX_IMAGE_PIXELS
+        ) { "This image is too large. Nurva allows up to 60 million pixels." }
+    }
+
+    private suspend fun executeCancellable(request: Request): okhttp3.Response =
+        suspendCancellableCoroutine { continuation ->
+            val call = http.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : okhttp3.Callback {
+                override fun onFailure(call: okhttp3.Call, error: IOException) {
+                    if (continuation.isActive) continuation.resumeWithException(error)
+                }
+
+                override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                    if (continuation.isActive) continuation.resume(response) else response.close()
+                }
+            })
+        }
+
+    private suspend fun updateUploadJob(job: NurvaUploadJobEntity) {
+        dao.updateUploadJobIfActive(
+            jobId = job.jobId,
+            status = job.status,
+            progress = job.progress,
+            attempts = job.attempts,
+            lastError = job.lastError,
+            updatedAt = System.currentTimeMillis()
+        )
     }
 
     /** Downloads the group's latest private revision and verifies its SHA-256 before saving. */
@@ -342,35 +687,42 @@ class NurvaRepository(context: Context) {
             return destination
         }
 
-        val session = validSession()
-        val identity = localIdentity(session.userId, groupId)
-        val downloadInfo = requestJson(
-            "/functions/v1/sign-wallpaper-download",
-            JSONObject()
-                .put("groupId", groupId)
-                .put("deviceId", identity.deviceId)
-                .put("deviceSecret", identity.secret)
-                .put("revision", revision.revision),
-            session.accessToken
+        dao.updateRevisionLocalState(
+            revision.revisionId,
+            "downloading",
+            destination.takeIf { it.isFile }?.absolutePath
         )
-        check(downloadInfo.optLong("revision") == revision.revision) {
-            "The server returned a different wallpaper revision."
-        }
-        check(downloadInfo.optString("sha256").equals(revision.sha256, ignoreCase = true)) {
-            "The server wallpaper checksum does not match the group metadata."
-        }
-        val downloadUrl = requireTrustedStorageUrl(downloadInfo.getString("url"))
-        val temporaryFile = File.createTempFile("nurva-download-", ".part", directory)
+        var temporaryFile: File? = null
         try {
+            val session = validSession()
+            val identity = localIdentity(session.userId, groupId)
+            val downloadInfo = requestJson(
+                "/functions/v1/sign-wallpaper-download",
+                JSONObject()
+                    .put("groupId", groupId)
+                    .put("deviceId", identity.deviceId)
+                    .put("deviceSecret", identity.secret)
+                    .put("revision", revision.revision),
+                session.accessToken
+            )
+            check(downloadInfo.optLong("revision") == revision.revision) {
+                "The server returned a different wallpaper revision."
+            }
+            check(downloadInfo.optString("sha256").equals(revision.sha256, ignoreCase = true)) {
+                "The server wallpaper checksum does not match the group metadata."
+            }
+            val downloadUrl = requireTrustedStorageUrl(downloadInfo.getString("url"))
+            val downloadTemp = File.createTempFile("nurva-download-", ".part", directory)
+            temporaryFile = downloadTemp
             val request = Request.Builder().url(downloadUrl).get().build()
-            http.newCall(request).execute().use { response ->
+            executeCancellable(request).use { response ->
                 check(response.isSuccessful) { "Wallpaper download failed (HTTP ${response.code})." }
                 val input = response.body?.byteStream()
                     ?: error("The wallpaper download returned an empty response.")
                 val digest = MessageDigest.getInstance("SHA-256")
                 var totalBytes = 0L
                 input.use { source ->
-                    FileOutputStream(temporaryFile).use { output ->
+                    FileOutputStream(downloadTemp).use { output ->
                         val buffer = ByteArray(16 * 1024)
                         while (true) {
                             val count = source.read(buffer)
@@ -394,11 +746,20 @@ class NurvaRepository(context: Context) {
             }
 
             if (destination.exists()) check(destination.delete()) { "Could not replace the cached wallpaper." }
-            check(temporaryFile.renameTo(destination)) { "Could not save the downloaded wallpaper." }
+            check(downloadTemp.renameTo(destination)) { "Could not save the downloaded wallpaper." }
             dao.updateRevisionLocalState(revision.revisionId, "ready", destination.absolutePath)
             return destination
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            dao.updateRevisionLocalState(
+                revision.revisionId,
+                "download_failed",
+                destination.takeIf { it.isFile }?.absolutePath
+            )
+            throw error
         } finally {
-            temporaryFile.delete()
+            temporaryFile?.delete()
         }
     }
 
@@ -428,44 +789,70 @@ class NurvaRepository(context: Context) {
     suspend fun syncAndApplyAvailableWallpapers() {
         val session = currentSession() ?: return
         val groupIds = localIndex.groupIds(session.userId)
-        groupIds.forEach { groupId ->
-            processDueThemeSchedules(groupId)
-            refreshGroup(groupId)
-            val deviceId = localIndex.deviceId(session.userId, groupId) ?: return@forEach
-            val device = dao.getDevice(deviceId) ?: return@forEach
-            val group = dao.getGroup(groupId) ?: return@forEach
-            val revision = dao.getLatestRevision(groupId)
-                ?.takeIf { it.revision == group.currentRevision }
-                ?: return@forEach
-            if (revision.revision <= device.lastAppliedRevision) return@forEach
+        var firstFailure: Exception? = null
+        fun retainFailure(error: Exception) {
+            if (firstFailure == null) firstFailure = error else firstFailure?.addSuppressed(error)
+        }
 
-            val operationId = wallpaperApplyOperationId(groupId, revision.revision)
-            val existing = dao.getOperation(operationId)
-            val nextAttempt = if (device.applyMode == "auto") System.currentTimeMillis() else Long.MAX_VALUE
-            if (existing == null) {
-                dao.enqueue(
-                    SyncOutboxEntity(
-                        operationId = operationId,
-                        groupId = groupId,
-                        operationType = "apply_wallpaper",
-                        payloadJson = JSONObject()
-                            .put("groupId", groupId)
-                            .put("revision", revision.revision)
-                            .toString(),
-                        createdAt = System.currentTimeMillis(),
-                        attempts = 0,
-                        nextAttemptAt = nextAttempt,
-                        lastError = if (device.applyMode == "manual") "Waiting for approval" else null
+        for (groupId in groupIds) {
+            try {
+                processDueThemeSchedules(groupId)
+                refreshGroup(groupId)
+                val deviceId = localIndex.deviceId(session.userId, groupId) ?: continue
+                val device = dao.getDevice(deviceId) ?: continue
+                val group = dao.getGroup(groupId) ?: continue
+                val revision = dao.getLatestRevision(groupId)
+                    ?.takeIf { it.revision == group.currentRevision }
+                    ?: continue
+                if (revision.revision <= device.lastAppliedRevision) continue
+
+                val operationId = wallpaperApplyOperationId(groupId, revision.revision)
+                val existing = dao.getOperation(operationId)
+                val nextAttempt = if (device.applyMode == "auto") System.currentTimeMillis() else Long.MAX_VALUE
+                if (existing == null) {
+                    dao.enqueue(
+                        SyncOutboxEntity(
+                            operationId = operationId,
+                            groupId = groupId,
+                            operationType = "apply_wallpaper",
+                            payloadJson = JSONObject()
+                                .put("groupId", groupId)
+                                .put("revision", revision.revision)
+                                .toString(),
+                            createdAt = System.currentTimeMillis(),
+                            attempts = 0,
+                            nextAttemptAt = nextAttempt,
+                            lastError = if (device.applyMode == "manual") "Waiting for approval" else null
+                        )
                     )
-                )
-            } else if (device.applyMode == "manual" && existing.nextAttemptAt != Long.MAX_VALUE) {
-                dao.scheduleOperation(operationId, Long.MAX_VALUE, "Waiting for approval")
-            } else if (device.applyMode == "auto" && existing.nextAttemptAt == Long.MAX_VALUE) {
-                dao.scheduleOperation(operationId, System.currentTimeMillis(), null)
+                } else if (device.applyMode == "manual" && existing.nextAttemptAt != Long.MAX_VALUE) {
+                    dao.scheduleOperation(operationId, Long.MAX_VALUE, "Waiting for approval")
+                } else if (device.applyMode == "auto" && existing.nextAttemptAt == Long.MAX_VALUE) {
+                    dao.scheduleOperation(operationId, System.currentTimeMillis(), null)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                retainFailure(error)
             }
         }
-        processQueuedWallpaperApplications()
-        groupIds.forEach { groupId -> applyActiveSharedThemeIfNeeded(groupId) }
+        try {
+            processQueuedWallpaperApplications()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            retainFailure(error)
+        }
+        for (groupId in groupIds) {
+            try {
+                applyActiveSharedThemeIfNeeded(groupId)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                retainFailure(error)
+            }
+        }
+        firstFailure?.let { throw it }
     }
 
     /** Explicit user approval uses the same verified download/apply path as automatic sync. */
@@ -524,8 +911,42 @@ class NurvaRepository(context: Context) {
         return downloadedRevision
     }
 
+    suspend fun applyRevisionWallpaper(groupId: String, revisionId: String): Long {
+        val session = validSession()
+        val deviceId = localIdentity(session.userId, groupId).deviceId
+        val revision = dao.getRevision(groupId, revisionId)
+            ?: error("That wallpaper revision is not available on this device. Refresh the group.")
+        val file = downloadRevisionFile(groupId, revision)
+        val device = dao.getDevice(deviceId)
+            ?: error("This device's settings are not available.")
+        val target = when (device.wallpaperTarget) {
+            "home" -> WallpaperTarget.HOME
+            "both" -> WallpaperTarget.BOTH
+            else -> WallpaperTarget.LOCK
+        }
+        val mosaicTile = dao.getMosaicTiles(groupId, revision.revision)
+            .firstOrNull { it.deviceId == deviceId }
+        if (mosaicTile == null) {
+            WallpaperHelper.setWallpaperFromFile(appContext, file, target)
+        } else {
+            WallpaperHelper.setWallpaperFromMosaicFile(
+                appContext,
+                file,
+                mosaicTile.cropLeft,
+                mosaicTile.cropTop,
+                mosaicTile.cropRight,
+                mosaicTile.cropBottom,
+                target
+            )
+        }
+        // Historical apply is local-only. It must not move the server acknowledgement
+        // backwards or change the group's authoritative current revision.
+        return revision.revision
+    }
+
     private suspend fun processQueuedWallpaperApplications() {
         val due = dao.getDueOperations(System.currentTimeMillis())
+        var firstFailure: Exception? = null
         for (operation in due) {
             if (operation.operationType != "apply_wallpaper") continue
             val groupId = runCatching { JSONObject(operation.payloadJson).getString("groupId") }.getOrNull()
@@ -547,21 +968,51 @@ class NurvaRepository(context: Context) {
             try {
                 applyLatestWallpaper(groupId)
                 dao.completeOperation(operation.operationId)
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Exception) {
-                // Persist the failed operation as immediately due. WorkManager owns the
-                // exponential delay and waits for CONNECTED before attempting it again.
+                // Persist per-operation backoff so another worker or an immediate sync
+                // cannot bypass this operation's retry schedule.
+                val failedAt = System.currentTimeMillis()
+                val nextAttemptAt = SyncRetryPolicy.nextAttemptAtMillis(
+                    nowMillis = failedAt,
+                    attemptsAlreadyMade = operation.attempts
+                )
                 dao.recordRetry(
                     operation.operationId,
-                    System.currentTimeMillis(),
+                    nextAttemptAt,
                     error.message?.take(500)
                 )
-                throw error
+                if (firstFailure == null) firstFailure = error else firstFailure?.addSuppressed(error)
             }
         }
+        firstFailure?.let { throw it }
     }
 
     private fun wallpaperApplyOperationId(groupId: String, revision: Long): String =
         "wallpaper_apply:$groupId:$revision"
+
+    private suspend fun clearLocalGroupData(userId: String, groupId: String, deviceId: String?) {
+        require(UUID_PATTERN.matches(groupId) && (deviceId == null || UUID_PATTERN.matches(deviceId))) {
+            "Local group registration is invalid and could not be removed."
+        }
+        dao.deleteGroupData(groupId)
+        val wallpaperDirectory = File(appContext.noBackupFilesDir, "nurva-wallpapers/$groupId")
+        check(!wallpaperDirectory.exists() || wallpaperDirectory.deleteRecursively()) {
+            "The group was deleted, but local wallpaper files could not be removed."
+        }
+        check(scheduledThemeState.edit().remove(appliedThemeKey(userId, groupId)).commit()) {
+            "The group was deleted, but local schedule state could not be cleared."
+        }
+        if (deviceId != null) {
+            check(deviceCredentials.deleteIdentity(deviceId)) {
+                "The group was deleted, but this device's local group credential could not be removed."
+            }
+        }
+        check(localIndex.forgetGroup(userId, groupId)) {
+            "The group was deleted, but its local device index could not be cleared."
+        }
+    }
 
     private suspend fun buildMosaicTiles(
         groupId: String,
@@ -687,6 +1138,71 @@ class NurvaRepository(context: Context) {
         val removed = raw.trim().equals("true", ignoreCase = true)
         if (removed) refreshGroup(groupId)
         return removed
+    }
+
+    suspend fun transferGroupOwnership(groupId: String, newOwnerUserId: String) {
+        val session = validSession()
+        require(newOwnerUserId != session.userId) { "Choose another active group member." }
+        val identity = localIdentity(session.userId, groupId)
+        val raw = rpc(
+            "nurva_transfer_group_ownership",
+            JSONObject()
+                .put("p_group", groupId)
+                .put("p_new_owner", newOwnerUserId)
+                .put("p_device", identity.deviceId)
+                .put("p_secret", identity.secret),
+            session
+        )
+        check(raw.trim().equals("true", ignoreCase = true)) {
+            "The server did not confirm the ownership transfer."
+        }
+        refreshGroup(groupId)
+    }
+
+    suspend fun deleteGroup(groupId: String) {
+        require(UUID_PATTERN.matches(groupId)) { "The group ID is invalid." }
+        val session = validSession()
+        val identity = localIdentity(session.userId, groupId)
+        val result = requestJson(
+            "/functions/v1/delete-group",
+            JSONObject()
+                .put("groupId", groupId)
+                .put("deviceId", identity.deviceId)
+                .put("deviceSecret", identity.secret),
+            session.accessToken
+        )
+        check(result.optBoolean("deleted")) { "The server did not confirm group deletion." }
+
+        clearLocalGroupData(session.userId, groupId, identity.deviceId)
+    }
+
+    fun deleteAccount(currentPassword: String) {
+        require(currentPassword.isNotBlank()) { "Enter your current password to delete your account." }
+        val current = validSession()
+        val authenticatedSession = signIn(current.email, currentPassword)
+        val groupIds = localIndex.groupIds(current.userId)
+        val result = requestJson(
+            "/functions/v1/delete-account",
+            JSONObject(),
+            authenticatedSession.accessToken
+        )
+        check(result.optBoolean("deleted")) { "The server did not confirm account deletion." }
+        sessionStore.clear()
+        pendingRecoverySession = null
+
+        var firstFailure: Exception? = null
+        for (groupId in groupIds) {
+            try {
+                clearLocalGroupData(current.userId, groupId, localIndex.deviceId(current.userId, groupId))
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (firstFailure == null) firstFailure = error else firstFailure?.addSuppressed(error)
+            }
+        }
+        firstFailure?.let {
+            throw IllegalStateException("Your account was deleted, but some local group data could not be removed.", it)
+        }
     }
 
     fun currentDeviceId(groupId: String): String? {
@@ -1134,10 +1650,31 @@ class NurvaRepository(context: Context) {
             refreshToken = refreshToken,
             expiresAtEpochSeconds = Instant.now().epochSecond + nestedSession.optLong("expires_in", 3600),
             userId = userId,
-            email = user.optString("email")
+            email = user.optString("email"),
+            displayName = user.optJSONObject("user_metadata")?.optString("display_name").orEmpty()
         )
         sessionStore.save(session)
         return session
+    }
+
+    fun updateProfile(displayName: String): AuthSession {
+        val normalizedName = displayName.trim()
+        require(normalizedName.length in 1..60) { "Enter a display name between 1 and 60 characters." }
+        val session = validSession()
+        val response = JSONObject(
+            requestPutText(
+                path = "/auth/v1/user",
+                body = JSONObject().put("data", JSONObject().put("display_name", normalizedName)),
+                bearer = session.accessToken
+            )
+        )
+        val userMetadata = response.optJSONObject("user_metadata")
+        val updated = session.copy(
+            displayName = userMetadata?.optString("display_name")
+                ?.takeIf { it.isNotBlank() } ?: normalizedName
+        )
+        sessionStore.save(updated)
+        return updated
     }
 
     private fun rpc(name: String, args: JSONObject, session: AuthSession = validSession()): String =
@@ -1154,7 +1691,22 @@ class NurvaRepository(context: Context) {
             .header("Accept", "application/json")
         if (bearer != null) builder.header("Authorization", "Bearer $bearer")
         val payload = body?.toString()?.toRequestBody(JSON_MEDIA_TYPE)
-        val request = builder.post(payload ?: ByteArray(0).toRequestBody(null)).build()
+        return executeRequest(builder.post(payload ?: ByteArray(0).toRequestBody(null)).build())
+    }
+
+    private fun requestPutText(path: String, body: JSONObject, bearer: String): String {
+        requireConfiguration()
+        val request = Request.Builder()
+            .url(baseUrl + path)
+            .header("apikey", publishableKey)
+            .header("Accept", "application/json")
+            .header("Authorization", "Bearer $bearer")
+            .put(body.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        return executeRequest(request)
+    }
+
+    private fun executeRequest(request: Request): String {
         return try {
             http.newCall(request).execute().use { response ->
                 val text = response.body?.string().orEmpty()
@@ -1207,11 +1759,24 @@ class NurvaRepository(context: Context) {
         fun groupIds(userId: String): Set<String> = prefs.getStringSet(groupKey(userId), mutableSetOf()).orEmpty().toSet()
         fun deviceId(userId: String, groupId: String): String? = prefs.getString(deviceKey(userId, groupId), null)
 
+        fun forgetGroup(userId: String, groupId: String): Boolean {
+            val groups = prefs.getStringSet(groupKey(userId), mutableSetOf()).orEmpty().toMutableSet()
+            groups.remove(groupId)
+            return prefs.edit()
+                .putStringSet(groupKey(userId), groups)
+                .remove(deviceKey(userId, groupId))
+                .commit()
+        }
+
         private fun groupKey(userId: String) = "groups_$userId"
         private fun deviceKey(userId: String, groupId: String) = "device_${userId}_$groupId"
     }
 
     companion object {
+        const val UPLOAD_PENDING = "pending"
+        const val UPLOAD_UPLOADING = "uploading"
+        const val UPLOAD_RETRYING = "retrying"
+        const val UPLOAD_CANCELLED = "cancelled"
         private const val MAX_WALLPAPER_BYTES = 50L * 1024L * 1024L
         private const val MAX_IMAGE_PIXELS = 60_000_000L
         private val SUPPORTED_IMAGE_TYPES = setOf("image/jpeg", "image/png", "image/webp")

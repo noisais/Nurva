@@ -74,6 +74,8 @@ fun SettingsPage(
     val activity = LocalActivity.current
     val wallpaperConfigs = remember { Preferences.getWallpaperConfigs().toMutableStateList() }
     val scope = rememberCoroutineScope()
+    val powerManager = context.getSystemService(POWER_SERVICE) as PowerManager
+    val batteryOptimized = !powerManager.isIgnoringBatteryOptimizations(context.packageName)
 
     val createFavoritesBackup = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument(BackupHelper.JSON_MIME)
@@ -118,6 +120,35 @@ fun SettingsPage(
             }
             Button(modifier = Modifier.fillMaxWidth(), onClick = onManageAccount) {
                 Text("Manage account and groups")
+            }
+        }
+
+        SettingsPanel(
+            title = "Background synchronization",
+            description = "Android may delay or stop automatic wallpaper sync to save battery."
+        ) {
+            Text(
+                if (batteryOptimized) {
+                    "Battery optimization is active. Sync and scheduled changes may be delayed."
+                } else {
+                    "Battery optimization is disabled for Nurva. Automatic sync can run more reliably."
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            OutlinedButton(
+                modifier = Modifier.fillMaxWidth(),
+                enabled = batteryOptimized,
+                onClick = {
+                    val intent = Intent().apply {
+                        @SuppressLint("BatteryLife")
+                        action = Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
+                        data = "package:${context.packageName}".toUri()
+                    }
+                    activity?.startActivity(intent)
+                }
+            ) {
+                Text(if (batteryOptimized) "Allow Nurva to run without battery optimization" else "Battery optimization is already disabled")
             }
         }
 

@@ -1,7 +1,6 @@
 name: Build and release app
 
 on:
-  workflow_dispatch:
   push:
     tags:
       - 'v*.*'
@@ -13,31 +12,71 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up JDK
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: "zulu"
           java-version: "17"
           cache: "gradle"
 
-      - name: Build APK
-        run: ./gradlew assembleRelease --no-daemon
-
-      - name: Sign APK
-        uses: ilharp/sign-android-release@v1
-        id: sign
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
         with:
-          signingKey: ${{ secrets.KEYSTORE }}
-          keyAlias: ${{ secrets.SIGNING_KEY_ALIAS }}
-          keyStorePassword: ${{ secrets.SIGNING_STORE_PASSWORD }}
-          keyPassword: ${{ secrets.SIGNING_KEY_PASSWORD }}
-          buildToolsVersion: 35.0.0
+          packages: build-tools;36.0.0
 
-      - name: Rename signed APK
+      - name: Verify tag matches app version
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          mv "${{ steps.sign.outputs.signedFile }}" "app-release.apk"
+          tag_version="${RELEASE_TAG#v}"
+          app_version="$(sed -nE 's/^[[:space:]]*versionName = "([^"]+)".*/\1/p' app/build.gradle.kts)"
+          if [ -z "$app_version" ] || [ "$tag_version" != "$app_version" ]; then
+            echo "::error::Release tag v$tag_version does not match app version '$app_version'."
+            exit 1
+          fi
+
+      - name: Prepare upload keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE }}
+          KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then echo "::error::Missing KEYSTORE secret."; exit 1; fi
+          if [ -z "$KEY_ALIAS" ]; then echo "::error::Missing SIGNING_KEY_ALIAS secret."; exit 1; fi
+          if [ -z "$STORE_PASSWORD" ]; then echo "::error::Missing SIGNING_STORE_PASSWORD secret."; exit 1; fi
+          if [ -z "$KEY_PASSWORD" ]; then echo "::error::Missing SIGNING_KEY_PASSWORD secret."; exit 1; fi
+          keystore="$RUNNER_TEMP/nurva-upload-key.jks"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          if [ ! -s "$keystore" ]; then echo "::error::Decoded upload keystore is empty."; exit 1; fi
+          keytool -list -keystore "$keystore" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null
+          echo "NURVA_SIGNING_STORE_FILE=$keystore" >> "$GITHUB_ENV"
+
+      - name: Validate Supabase app configuration
+        env:
+          SUPABASE_URL: ${{ vars.NURVA_SUPABASE_URL || secrets.NURVA_SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ vars.NURVA_SUPABASE_PUBLISHABLE_KEY || secrets.NURVA_SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ]; then echo "::error::Missing NURVA_SUPABASE_URL secret."; exit 1; fi
+          if [ -z "$SUPABASE_PUBLISHABLE_KEY" ]; then echo "::error::Missing NURVA_SUPABASE_PUBLISHABLE_KEY secret."; exit 1; fi
+
+      - name: Build APK and App Bundle
+        env:
+          NURVA_SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          NURVA_SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          NURVA_SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+          NURVA_SUPABASE_URL: ${{ vars.NURVA_SUPABASE_URL || secrets.NURVA_SUPABASE_URL }}
+          NURVA_SUPABASE_PUBLISHABLE_KEY: ${{ vars.NURVA_SUPABASE_PUBLISHABLE_KEY || secrets.NURVA_SUPABASE_PUBLISHABLE_KEY }}
+        run: ./gradlew assembleRelease bundleRelease --no-daemon
+
+      - name: Verify signed APK and App Bundle
+        run: |
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose app/build/outputs/apk/release/app-release.apk
+          jarsigner -verify app/build/outputs/bundle/release/app-release.aab
+          cp app/build/outputs/apk/release/app-release.apk app-release.apk
+          cp app/build/outputs/bundle/release/app-release.aab app-release.aab
 
       - name: Create changelog
         id: changelog
@@ -47,9 +86,12 @@ jobs:
           tag: ${{ github.ref_name }}
 
       - name: Create release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           body: ${{ steps.changelog.outputs.changes }}
-          files: "app-release.apk"
+          files: |
+            app-release.apk
+            app-release.aab
           fail_on_unmatched_files: true
-          make_latest: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: ${{ !contains(github.ref_name, '-') }}

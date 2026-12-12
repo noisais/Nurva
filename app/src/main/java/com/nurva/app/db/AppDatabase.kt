@@ -8,7 +8,7 @@ import com.nurva.app.db.obj.Wallpaper
 import com.nurva.app.sync.db.*
 
 @Database(
-    version = 4,
+    version = 5,
     autoMigrations = [
         AutoMigration(1, 2),
         AutoMigration(2, 3)
@@ -24,6 +24,7 @@ import com.nurva.app.sync.db.*
         SyncThemeItemEntity::class,
         SyncScheduleEntity::class,
         SyncOutboxEntity::class,
+        NurvaUploadJobEntity::class,
     ]
 )
 abstract class AppDatabase : RoomDatabase() {

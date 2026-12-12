@@ -32,6 +32,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -54,6 +55,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -61,6 +65,7 @@ import com.nurva.app.db.DatabaseHolder
 import com.nurva.app.sync.auth.deviceLastSeenLabel
 import com.nurva.app.sync.auth.deviceSyncStatusLabel
 import com.nurva.app.sync.auth.NurvaRepository
+import com.nurva.app.sync.auth.NurvaInvite
 import com.nurva.app.sync.auth.canRemoveNurvaMember
 import com.nurva.app.sync.auth.nurvaScheduleDaysLabel
 import com.nurva.app.sync.auth.parseNurvaScheduleTime
@@ -68,6 +73,8 @@ import com.nurva.app.sync.auth.syncQueueCanRetry
 import com.nurva.app.sync.auth.syncQueueDetail
 import com.nurva.app.sync.auth.syncQueueStatusLabel
 import com.nurva.app.ui.models.MainModel
+import com.nurva.app.ui.components.NurvaOfflineBanner
+import com.nurva.app.ui.components.rememberNurvaOnlineState
 import com.nurva.app.sync.db.SyncDeviceEntity
 import com.nurva.app.sync.db.SyncOutboxEntity
 import com.nurva.app.sync.db.SyncGroupEntity
@@ -75,7 +82,10 @@ import com.nurva.app.sync.db.SyncGroupMemberEntity
 import com.nurva.app.sync.db.SyncScheduleEntity
 import com.nurva.app.sync.db.SyncThemeEntity
 import com.nurva.app.sync.db.SyncWallpaperRevisionEntity
+import com.nurva.app.sync.db.NurvaUploadJobEntity
 import com.nurva.app.util.NurvaSyncWorker
+import com.nurva.app.util.NurvaWallpaperUploadWorker
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -93,17 +103,28 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
 
     var session by remember { mutableStateOf(repository.currentSession()) }
     var email by rememberSaveable { mutableStateOf("") }
+    var profileName by rememberSaveable { mutableStateOf(repository.currentSession()?.displayName.orEmpty()) }
     var password by remember { mutableStateOf("") }
+    var currentPassword by remember { mutableStateOf("") }
+    var newPassword by remember { mutableStateOf("") }
+    var confirmNewPassword by remember { mutableStateOf("") }
+    var recoveryCode by remember { mutableStateOf("") }
     var isSignUp by rememberSaveable { mutableStateOf(false) }
+    var isRecoveringPassword by rememberSaveable { mutableStateOf(false) }
     var groupName by rememberSaveable { mutableStateOf("") }
     var inviteToken by remember { mutableStateOf("") }
     var selectedGroupId by rememberSaveable { mutableStateOf("") }
     var inviteRole by rememberSaveable { mutableStateOf("editor") }
     var inviteMenuExpanded by remember { mutableStateOf(false) }
     var createdInviteLink by remember { mutableStateOf("") }
+    var createdInviteId by remember { mutableStateOf("") }
+    var invites by remember { mutableStateOf(emptyList<NurvaInvite>()) }
     var publishAsMosaic by rememberSaveable { mutableStateOf(false) }
     var showMosaicOrderDialog by remember { mutableStateOf(false) }
     var memberToRemove by remember(selectedGroupId) { mutableStateOf<SyncGroupMemberEntity?>(null) }
+    var memberToTransferOwnership by remember(selectedGroupId) { mutableStateOf<SyncGroupMemberEntity?>(null) }
+    var groupToDelete by remember(selectedGroupId) { mutableStateOf<SyncGroupEntity?>(null) }
+    var showDeleteAccountDialog by remember { mutableStateOf(false) }
     var mosaicDeviceOrder by remember { mutableStateOf(emptyList<String>()) }
     var isBusy by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf("") }
@@ -127,17 +148,17 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
                 errorMessage = ""
                 statusMessage = ""
                 try {
-                    val revision = withContext(Dispatchers.IO) {
-                        repository.publishWallpaper(
+                    val jobId = withContext(Dispatchers.IO) {
+                        repository.enqueueWallpaperUpload(
                             groupId, uri, mosaic = useMosaic,
                             mosaicDeviceOrder = mosaicDeviceOrder.takeIf { useMosaic }
                         )
                     }
-                    statusMessage = if (useMosaic) {
-                        "Panorama mosaic published as revision $revision. Each active device receives its own horizontal slice."
-                    } else {
-                        "Wallpaper published as revision $revision. Other devices can now download it."
-                    }
+                    NurvaWallpaperUploadWorker.enqueue(context, jobId)
+                    statusMessage = if (useMosaic) "Panorama upload queued. It will resume after network interruptions."
+                    else "Wallpaper upload queued. It will resume after network interruptions."
+                } catch (error: CancellationException) {
+                    throw error
                 } catch (error: Exception) {
                     errorMessage = error.message ?: "Could not publish wallpaper."
                 } finally {
@@ -177,6 +198,11 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
         else dao.observeOperations(selectedGroupId)
     }
     val queueOperations by queueOperationsFlow.collectAsState(initial = emptyList())
+    val uploadJobsFlow = remember(selectedGroupId) {
+        if (selectedGroupId.isBlank()) flowOf(emptyList<NurvaUploadJobEntity>())
+        else dao.observeUploadJobs(selectedGroupId)
+    }
+    val uploadJobs by uploadJobsFlow.collectAsState(initial = emptyList())
     val schedulableThemes = remember(themes) { themes.filter { it.layoutMode == "shared" } }
     val activeDevices = remember(devices) {
         devices.filter { it.revokedAt == null }
@@ -189,6 +215,16 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
 
     LaunchedEffect(selectedGroupId) {
         createdInviteLink = ""
+        createdInviteId = ""
+        invites = emptyList()
+        if (selectedGroupId.isNotBlank()) {
+            runCatching {
+                withContext(Dispatchers.IO) { repository.listInvites(selectedGroupId) }
+            }.onSuccess { invites = it }.onFailure { invites = emptyList() }
+            runCatching {
+                withContext(Dispatchers.IO) { repository.refreshWallpaperHistory(selectedGroupId) }
+            }
+        }
     }
     LaunchedEffect(selectedGroupId, schedulableThemes) {
         if (schedulableThemes.none { it.themeId == scheduleThemeId }) {
@@ -214,9 +250,11 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
             statusMessage = "Invite link received. Sign in, then tap Join group."
         }
     }
-    LaunchedEffect(session?.userId) {
+    LaunchedEffect(session?.userId, session?.displayName) {
+        profileName = session?.displayName.orEmpty()
         if (session != null) {
             NurvaSyncWorker.enqueueNow(context)
+            NurvaWallpaperUploadWorker.enqueueRecoverable(context)
             runCatching { withContext(Dispatchers.IO) { repository.refreshGroups() } }
                 .onFailure {
                     if (repository.currentSession() == null) session = null
@@ -224,6 +262,7 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
                 }
         }
     }
+    val isOnline by rememberNurvaOnlineState()
 
     Column(
         modifier = Modifier
@@ -232,6 +271,12 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
             .padding(horizontal = 20.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        if (!isOnline) {
+            NurvaOfflineBanner(onRetry = {
+                NurvaSyncWorker.enqueueNow(context)
+                statusMessage = "Retry requested. Waiting for an available network."
+            })
+        }
         Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Text("N U R V A", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
             Text("Every screen.\nIn sync.", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold, lineHeight = 40.sp)
@@ -255,7 +300,67 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
             }
         }
 
-        if (session == null) {
+        if (isRecoveringPassword) {
+            PasswordRecoveryCard(
+                email = email,
+                onEmailChange = { email = it },
+                code = recoveryCode,
+                onCodeChange = { recoveryCode = it },
+                password = newPassword,
+                onPasswordChange = { newPassword = it },
+                enabled = repository.isConfigured() && !isBusy,
+                isBusy = isBusy,
+                onCancel = {
+                    isRecoveringPassword = false
+                    recoveryCode = ""
+                    newPassword = ""
+                },
+                onResend = {
+                    scope.launch {
+                        isBusy = true
+                        errorMessage = ""
+                        statusMessage = ""
+                        try {
+                            withContext(Dispatchers.IO) {
+                                repository.requestPasswordRecovery(email)
+                            }
+                            statusMessage = "If an account exists for that email, a recovery code will be sent."
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            errorMessage = error.message ?: "Could not resend the recovery code."
+                        } finally {
+                            isBusy = false
+                        }
+                    }
+                },
+                onSubmit = {
+                    scope.launch {
+                        isBusy = true
+                        errorMessage = ""
+                        statusMessage = ""
+                        try {
+                            withContext(Dispatchers.IO) {
+                                repository.completePasswordRecovery(email, recoveryCode, newPassword)
+                            }
+                            isRecoveringPassword = false
+                            recoveryCode = ""
+                            newPassword = ""
+                            confirmNewPassword = ""
+                            currentPassword = ""
+                            session = null
+                            statusMessage = "Password updated. Sign in with your new password."
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            errorMessage = error.message ?: "Could not update your password."
+                        } finally {
+                            isBusy = false
+                        }
+                    }
+                }
+            )
+        } else if (session == null) {
             AuthCard(
                 email = email,
                 onEmailChange = { email = it },
@@ -290,6 +395,30 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
                             isBusy = false
                         }
                     }
+                },
+                onForgotPassword = {
+                    scope.launch {
+                        isBusy = true
+                        errorMessage = ""
+                        statusMessage = ""
+                        try {
+                            withContext(Dispatchers.IO) {
+                                repository.requestPasswordRecovery(email)
+                            }
+                            statusMessage = "If an account exists for that email, a recovery code will be sent."
+                            isRecoveringPassword = true
+                            recoveryCode = ""
+                            newPassword = ""
+                            confirmNewPassword = ""
+                            currentPassword = ""
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            errorMessage = error.message ?: "Could not request password recovery."
+                        } finally {
+                            isBusy = false
+                        }
+                    }
                 }
             )
         } else {
@@ -297,6 +426,88 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("SIGNED IN", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                     Text(session?.email.orEmpty(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    OutlinedTextField(
+                        value = profileName,
+                        onValueChange = { profileName = it.take(60) },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Display name") },
+                        singleLine = true
+                    )
+                    OutlinedButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !isBusy && profileName.trim().isNotEmpty() &&
+                            profileName.trim() != session?.displayName,
+                        onClick = {
+                            scope.launch {
+                                isBusy = true
+                                errorMessage = ""
+                                statusMessage = ""
+                                try {
+                                    session = withContext(Dispatchers.IO) {
+                                        repository.updateProfile(profileName)
+                                    }
+                                    statusMessage = "Profile updated."
+                                } catch (error: CancellationException) {
+                                    throw error
+                                } catch (error: Exception) {
+                                    errorMessage = error.message ?: "Could not update your profile."
+                                } finally {
+                                    isBusy = false
+                                }
+                            }
+                        }
+                    ) { Text("Save profile") }
+                    OutlinedTextField(
+                        value = currentPassword,
+                        onValueChange = { currentPassword = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Current password") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = newPassword,
+                        onValueChange = { newPassword = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("New password (8+ characters)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = confirmNewPassword,
+                        onValueChange = { confirmNewPassword = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Confirm new password") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true
+                    )
+                    OutlinedButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !isBusy && currentPassword.isNotBlank() &&
+                            newPassword.length >= 8 && newPassword == confirmNewPassword,
+                        onClick = {
+                            scope.launch {
+                                isBusy = true
+                                errorMessage = ""
+                                statusMessage = ""
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        repository.changePassword(currentPassword, newPassword)
+                                    }
+                                    currentPassword = ""
+                                    newPassword = ""
+                                    confirmNewPassword = ""
+                                    statusMessage = "Password updated."
+                                } catch (error: CancellationException) {
+                                    throw error
+                                } catch (error: Exception) {
+                                    errorMessage = error.message ?: "Could not update your password."
+                                } finally {
+                                    isBusy = false
+                                }
+                            }
+                        }
+                    ) { Text("Change password") }
                     OutlinedButton(
                         enabled = !isBusy,
                         onClick = {
@@ -305,13 +516,23 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
                                 try { withContext(Dispatchers.IO) { repository.signOut() } }
                                 catch (_: Exception) { /* Local session is cleared even when the network is unavailable. */ }
                                 session = null
+                                currentPassword = ""
+                                newPassword = ""
+                                confirmNewPassword = ""
                                 selectedGroupId = ""
                                 createdInviteLink = ""
+                                createdInviteId = ""
                                 statusMessage = "Signed out."
                                 isBusy = false
                             }
                         }
                     ) { Text("Sign out") }
+                    TextButton(
+                        enabled = !isBusy && currentPassword.isNotBlank(),
+                        onClick = { showDeleteAccountDialog = true }
+                    ) {
+                        Text("Delete account", color = MaterialTheme.colorScheme.error)
+                    }
                 }
             }
 
@@ -394,6 +615,14 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
 
             if (selectedGroup != null) {
                 SectionCard(title = selectedGroup.displayName, subtitle = "Revision ${selectedGroup.currentRevision} · ${members.size} members · ${devices.size} active devices") {
+                    if (signedInUserRole == "owner") {
+                        TextButton(
+                            enabled = !isBusy,
+                            onClick = { groupToDelete = selectedGroup }
+                        ) {
+                            Text("Delete this group", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
                     Text("SHARED WALLPAPER", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                     Text(
                         if (selectedGroup.currentRevision > 0L) "Latest published revision: ${selectedGroup.currentRevision}" else "No wallpaper has been published to this group yet.",
@@ -421,6 +650,63 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall
                     )
+                    uploadJobs.forEach { upload ->
+                        Card(shape = RoundedCornerShape(16.dp)) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    when (upload.status) {
+                                        NurvaRepository.UPLOAD_UPLOADING -> "Uploading · ${(upload.progress * 100).toInt()}%"
+                                        NurvaRepository.UPLOAD_RETRYING -> "Upload paused · retry ${upload.attempts}"
+                                        else -> "Upload queued"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                if (upload.status == NurvaRepository.UPLOAD_UPLOADING) {
+                                    LinearProgressIndicator(
+                                        progress = { upload.progress.coerceIn(0f, 1f) },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                                upload.lastError?.let {
+                                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (upload.status == NurvaRepository.UPLOAD_RETRYING) {
+                                        TextButton(onClick = {
+                                            scope.launch {
+                                                try {
+                                                    withContext(Dispatchers.IO) { repository.retryWallpaperUpload(upload.jobId) }
+                                                    NurvaWallpaperUploadWorker.enqueue(context, upload.jobId, replace = true)
+                                                    statusMessage = "Wallpaper upload retry queued."
+                                                } catch (error: CancellationException) {
+                                                    throw error
+                                                } catch (error: Exception) {
+                                                    errorMessage = error.message ?: "Could not retry this upload."
+                                                }
+                                            }
+                                        }) { Text("Retry now") }
+                                    }
+                                    TextButton(onClick = {
+                                        scope.launch {
+                                            try {
+                                                NurvaWallpaperUploadWorker.cancel(context, upload.jobId)
+                                                withContext(Dispatchers.IO) { repository.cancelWallpaperUpload(upload.jobId) }
+                                                statusMessage = "Wallpaper upload cancelled."
+                                            } catch (error: CancellationException) {
+                                                throw error
+                                            } catch (error: Exception) {
+                                                errorMessage = error.message ?: "Could not cancel this upload."
+                                            }
+                                        }
+                                    }) { Text("Cancel", color = MaterialTheme.colorScheme.error) }
+                                }
+                            }
+                        }
+                    }
                     if (thisDevice != null && selectedGroup.currentRevision > thisDevice.lastAppliedRevision) {
                         Text(
                             if (thisDevice.applyMode == "manual") {
@@ -480,6 +766,103 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
                             }
                         ) {
                             Text(if (thisDevice?.applyMode == "manual") "Approve & apply latest" else "Apply latest now")
+                        }
+                    }
+
+                    if (revisions.isNotEmpty()) {
+                        Text("WALLPAPER HISTORY", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        Text(
+                            "Apply here changes only this device. Restore for group publishes the selected image as a new shared revision for every device.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        revisions.forEach { revision ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        "Revision ${revision.revision}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        "${revision.imageWidth}×${revision.imageHeight} · ${revision.mimeType}",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                    if (revision.localState == "download_failed") {
+                                        Text(
+                                            "Download failed. Apply here or restore for group to retry.",
+                                            color = MaterialTheme.colorScheme.error,
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    } else if (revision.localState == "downloading") {
+                                        Text(
+                                            "Downloading and verifying…",
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
+                                }
+                                TextButton(
+                                    enabled = !isBusy,
+                                    onClick = {
+                                        scope.launch {
+                                            isBusy = true
+                                            errorMessage = ""
+                                            statusMessage = ""
+                                            try {
+                                                val applied = withContext(Dispatchers.IO) {
+                                                    repository.applyRevisionWallpaper(
+                                                        selectedGroup.groupId,
+                                                        revision.revisionId
+                                                    )
+                                                }
+                                                statusMessage = "Revision $applied was applied on this device. Group current wallpaper was not changed."
+                                            } catch (error: CancellationException) {
+                                                throw error
+                                            } catch (error: Exception) {
+                                                errorMessage = error.message ?: "Could not apply that wallpaper revision here."
+                                            } finally {
+                                                isBusy = false
+                                            }
+                                        }
+                                    }
+                                ) { Text("Apply here") }
+                                if (revision.revision != selectedGroup.currentRevision) {
+                                    TextButton(
+                                        enabled = !isBusy && signedInUserRole in setOf("owner", "admin", "editor"),
+                                        onClick = {
+                                            scope.launch {
+                                                isBusy = true
+                                                errorMessage = ""
+                                                statusMessage = ""
+                                                try {
+                                                    val jobId = withContext(Dispatchers.IO) {
+                                                        repository.enqueueWallpaperRestore(
+                                                            selectedGroup.groupId,
+                                                            revision.revisionId
+                                                        )
+                                                    }
+                                                    NurvaWallpaperUploadWorker.enqueue(context, jobId)
+                                                    statusMessage = "Restore queued. It will publish as a new group revision after upload."
+                                                } catch (error: CancellationException) {
+                                                    throw error
+                                                } catch (error: Exception) {
+                                                    errorMessage = error.message ?: "Could not queue this wallpaper for group restore."
+                                                } finally {
+                                                    isBusy = false
+                                                }
+                                            }
+                                        }
+                                    ) { Text("Restore group") }
+                                }
+                            }
                         }
                     }
 
@@ -859,7 +1242,14 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
                                 scope.launch {
                                     isBusy = true; errorMessage = ""; statusMessage = ""
                                     try {
-                                        createdInviteLink = withContext(Dispatchers.IO) { repository.createInvite(selectedGroup.groupId, inviteRole) }
+                                        val invite = withContext(Dispatchers.IO) {
+                                            repository.createInvite(selectedGroup.groupId, inviteRole)
+                                        }
+                                        createdInviteLink = invite.link
+                                        createdInviteId = invite.id
+                                        invites = withContext(Dispatchers.IO) {
+                                            repository.listInvites(selectedGroup.groupId)
+                                        }
                                         statusMessage = "Invitation created. It expires in 7 days and allows up to 10 uses."
                                     } catch (error: Exception) { errorMessage = error.message ?: "Could not create invitation." }
                                     finally { isBusy = false }
@@ -891,6 +1281,77 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
                                 }
                             ) { Text("Share invite") }
                         }
+                        TextButton(
+                            enabled = !isBusy && (signedInUserRole == "owner" || signedInUserRole == "admin"),
+                            onClick = {
+                                scope.launch {
+                                    isBusy = true
+                                    errorMessage = ""
+                                    statusMessage = ""
+                                    try {
+                                        withContext(Dispatchers.IO) {
+                                            repository.revokeInvite(selectedGroup.groupId, createdInviteId)
+                                        }
+                                        createdInviteLink = ""
+                                        createdInviteId = ""
+                                        statusMessage = "Invitation revoked."
+                                    } catch (error: CancellationException) {
+                                        throw error
+                                    } catch (error: Exception) {
+                                        errorMessage = error.message ?: "Could not revoke invitation."
+                                    } finally {
+                                        isBusy = false
+                                    }
+                                }
+                            }
+                        ) { Text("Revoke this invitation", color = MaterialTheme.colorScheme.error) }
+                    }
+                    if (invites.isNotEmpty()) {
+                        Text("ACTIVE INVITATIONS", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        invites.forEach { invite ->
+                            val active = invite.revokedAt == null && invite.uses < invite.maxUses && invite.expiresAt.isAfter(Instant.now())
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(invite.role.replaceFirstChar { it.uppercase() }, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        if (active) "${invite.uses}/${invite.maxUses} uses · expires ${invite.expiresAt.atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("MMM d, yyyy HH:mm"))}"
+                                        else if (invite.revokedAt != null) "Revoked"
+                                        else if (invite.uses >= invite.maxUses) "Uses exhausted"
+                                        else "Expired",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                                if (active) {
+                                    TextButton(
+                                        enabled = !isBusy,
+                                        onClick = {
+                                            scope.launch {
+                                                isBusy = true
+                                                errorMessage = ""
+                                                statusMessage = ""
+                                                try {
+                                                    withContext(Dispatchers.IO) {
+                                                        repository.revokeInvite(selectedGroup.groupId, invite.id)
+                                                    }
+                                                    invites = invites.filterNot { it.id == invite.id }
+                                                    createdInviteLink = ""
+                                                    createdInviteId = ""
+                                                    statusMessage = "Invitation revoked."
+                                                } catch (error: Exception) {
+                                                    errorMessage = error.message ?: "Could not revoke invitation."
+                                                } finally {
+                                                    isBusy = false
+                                                }
+                                            }
+                                        }
+                                    ) { Text("Revoke", color = MaterialTheme.colorScheme.error) }
+                                }
+                            }
+                        }
                     }
 
                     Text("MEMBERS & PERMISSIONS", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
@@ -904,7 +1365,10 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
                         MemberRow(
                             member = member,
                             canRemove = canRemove,
-                            onRemove = { memberToRemove = member }
+                            canTransferOwnership = signedInUserRole == "owner" &&
+                                member.userId != session?.userId && member.role != "owner",
+                            onRemove = { memberToRemove = member },
+                            onTransferOwnership = { memberToTransferOwnership = member }
                         )
                     }
 
@@ -948,8 +1412,22 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
             CircularProgressIndicator(modifier = Modifier.width(20.dp).height(20.dp), strokeWidth = 2.dp)
             Text("Working…", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (errorMessage.isNotBlank()) Text(errorMessage, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-        if (statusMessage.isNotBlank()) Text(statusMessage, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyMedium)
+        if (errorMessage.isNotBlank()) Text(
+            errorMessage,
+            color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.semantics {
+                liveRegion = LiveRegionMode.Assertive
+            }
+        )
+        if (statusMessage.isNotBlank()) Text(
+            statusMessage,
+            color = MaterialTheme.colorScheme.primary,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.semantics {
+                liveRegion = LiveRegionMode.Polite
+            }
+        )
 
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("BUILT FOR SHARED SCREENS", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
@@ -1011,6 +1489,152 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
         }
     }
 
+    memberToTransferOwnership?.let { targetMember ->
+        selectedGroup?.let { group ->
+            AlertDialog(
+                onDismissRequest = { if (!isBusy) memberToTransferOwnership = null },
+                title = { Text("Transfer group ownership?") },
+                text = {
+                    Text(
+                        "Make account ${targetMember.userId} the owner of ${group.displayName}? " +
+                            "You will become an admin and keep your group access."
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = !isBusy,
+                        onClick = {
+                            val groupId = group.groupId
+                            scope.launch {
+                                isBusy = true
+                                errorMessage = ""
+                                statusMessage = ""
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        repository.transferGroupOwnership(groupId, targetMember.userId)
+                                    }
+                                    statusMessage = "Ownership transferred. You are now an admin."
+                                    memberToTransferOwnership = null
+                                } catch (error: CancellationException) {
+                                    throw error
+                                } catch (error: Exception) {
+                                    errorMessage = error.message ?: "Could not transfer group ownership."
+                                } finally {
+                                    isBusy = false
+                                }
+                            }
+                        }
+                    ) { Text("Transfer") }
+                },
+                dismissButton = {
+                    TextButton(
+                        enabled = !isBusy,
+                        onClick = { memberToTransferOwnership = null }
+                    ) { Text("Cancel") }
+                }
+            )
+        }
+    }
+
+    groupToDelete?.let { targetGroup ->
+        AlertDialog(
+            onDismissRequest = { if (!isBusy) groupToDelete = null },
+            title = { Text("Delete ${targetGroup.displayName}?") },
+            text = {
+                Text(
+                    "This permanently deletes the group, its wallpaper history, themes, schedules, invitations, " +
+                        "and registered devices for every member. This cannot be undone."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isBusy,
+                    onClick = {
+                        scope.launch {
+                            isBusy = true
+                            errorMessage = ""
+                            statusMessage = ""
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    repository.deleteGroup(targetGroup.groupId)
+                                }
+                                if (selectedGroupId == targetGroup.groupId) selectedGroupId = ""
+                                createdInviteLink = ""
+                                createdInviteId = ""
+                                groupToDelete = null
+                                statusMessage = "Group and its private wallpaper files were deleted."
+                            } catch (error: CancellationException) {
+                                throw error
+                            } catch (error: Exception) {
+                                errorMessage = error.message ?: "Could not delete the group. Retry to resume cleanup."
+                            } finally {
+                                isBusy = false
+                            }
+                        }
+                    }
+                ) { Text("Delete group", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isBusy,
+                    onClick = { groupToDelete = null }
+                ) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showDeleteAccountDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!isBusy) showDeleteAccountDialog = false },
+            title = { Text("Delete your Nurva account?") },
+            text = {
+                Text(
+                    "Your account, memberships, registered devices and profile credentials will be deleted. " +
+                        "Shared group history remains for other members. Transfer ownership or delete every group you own first."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isBusy && currentPassword.isNotBlank(),
+                    onClick = {
+                        scope.launch {
+                            isBusy = true
+                            errorMessage = ""
+                            statusMessage = ""
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    repository.deleteAccount(currentPassword)
+                                }
+                                session = null
+                                currentPassword = ""
+                                newPassword = ""
+                                confirmNewPassword = ""
+                                password = ""
+                                selectedGroupId = ""
+                                createdInviteLink = ""
+                                createdInviteId = ""
+                                showDeleteAccountDialog = false
+                                statusMessage = "Your Nurva account has been deleted."
+                            } catch (error: CancellationException) {
+                                throw error
+                            } catch (error: Exception) {
+                                errorMessage = error.message ?: "Could not delete your account."
+                            } finally {
+                                isBusy = false
+                            }
+                        }
+                    }
+                ) { Text("Delete account", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isBusy,
+                    onClick = { showDeleteAccountDialog = false }
+                ) { Text("Cancel") }
+            }
+        )
+    }
+
     if (showMosaicOrderDialog && selectedGroup != null) {
         NurvaMosaicOrderDialog(
             devices = activeDevices,
@@ -1036,7 +1660,8 @@ private fun AuthCard(
     onToggleMode: () -> Unit,
     enabled: Boolean,
     isBusy: Boolean,
-    onSubmit: () -> Unit
+    onSubmit: () -> Unit,
+    onForgotPassword: () -> Unit
 ) {
     SectionCard(title = if (isSignUp) "CREATE YOUR NURVA ACCOUNT" else "SIGN IN TO NURVA", subtitle = "Your account connects your groups across networks and devices.") {
         OutlinedTextField(value = email, onValueChange = onEmailChange, modifier = Modifier.fillMaxWidth(), label = { Text("Email") }, singleLine = true)
@@ -1051,8 +1676,72 @@ private fun AuthCard(
         Button(modifier = Modifier.fillMaxWidth(), enabled = enabled && !isBusy && email.isNotBlank() && password.length >= 8, onClick = onSubmit) {
             Text(if (isSignUp) "Create account" else "Sign in")
         }
+        if (!isSignUp) {
+            TextButton(
+                enabled = enabled && !isBusy && email.isNotBlank(),
+                onClick = onForgotPassword
+            ) {
+                Text("Forgot password?")
+            }
+        }
         TextButton(enabled = !isBusy, onClick = onToggleMode) {
             Text(if (isSignUp) "Already have an account? Sign in" else "New to Nurva? Create an account")
+        }
+    }
+}
+
+@Composable
+private fun PasswordRecoveryCard(
+    email: String,
+    onEmailChange: (String) -> Unit,
+    code: String,
+    onCodeChange: (String) -> Unit,
+    password: String,
+    onPasswordChange: (String) -> Unit,
+    enabled: Boolean,
+    isBusy: Boolean,
+    onCancel: () -> Unit,
+    onResend: () -> Unit,
+    onSubmit: () -> Unit
+) {
+    SectionCard(
+        title = "RESET YOUR PASSWORD",
+        subtitle = "If the account exists, enter the recovery code sent to your email and choose a new password."
+    ) {
+        OutlinedTextField(
+            value = email,
+            onValueChange = onEmailChange,
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Email") },
+            singleLine = true
+        )
+        OutlinedTextField(
+            value = code,
+            onValueChange = onCodeChange,
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Recovery code") },
+            singleLine = true
+        )
+        OutlinedTextField(
+            value = password,
+            onValueChange = onPasswordChange,
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("New password") },
+            visualTransformation = PasswordVisualTransformation(),
+            singleLine = true
+        )
+        Button(
+            modifier = Modifier.fillMaxWidth(),
+            enabled = enabled && !isBusy && password.length >= 8,
+            onClick = onSubmit
+        ) {
+            Text("Update password")
+        }
+        TextButton(enabled = enabled && !isBusy && email.isNotBlank(), onClick = onResend) {
+            Text("Send another recovery code")
+        }
+        TextButton(enabled = !isBusy, onClick = onCancel) {
+            Text("Back to sign in")
         }
     }
 }
@@ -1086,7 +1775,9 @@ private fun GroupSelector(group: SyncGroupEntity, selected: Boolean, onClick: ()
 private fun MemberRow(
     member: SyncGroupMemberEntity,
     canRemove: Boolean,
-    onRemove: () -> Unit
+    canTransferOwnership: Boolean,
+    onRemove: () -> Unit,
+    onTransferOwnership: () -> Unit
 ) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -1095,6 +1786,9 @@ private fun MemberRow(
         }
         if (canRemove) {
             TextButton(onClick = onRemove) { Text("Remove") }
+        }
+        if (canTransferOwnership) {
+            TextButton(onClick = onTransferOwnership) { Text("Transfer") }
         }
         Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
             Text(member.role.uppercase(), modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)

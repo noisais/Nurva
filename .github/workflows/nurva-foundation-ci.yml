@@ -11,6 +11,7 @@ on:
       - "gradle.properties"
       - "settings.gradle"
       - "build.gradle"
+      - "build.gradle.kts"
       - ".github/workflows/nurva-foundation-ci.yml"
   pull_request:
     paths:
@@ -21,6 +22,7 @@ on:
       - "gradle.properties"
       - "settings.gradle"
       - "build.gradle"
+      - "build.gradle.kts"
       - ".github/workflows/nurva-foundation-ci.yml"
 
 permissions:
@@ -31,15 +33,15 @@ jobs:
     name: Android unit tests and debug APK
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: gradle/wrapper-validation-action@v2
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: gradle/wrapper-validation-action@v3
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
           cache: gradle
       - name: Install Android SDK platform
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
         with:
           packages: platform-tools
       - name: Run unit tests and assemble debug APK
@@ -49,13 +51,13 @@ jobs:
         run: ./gradlew testDebugUnitTest assembleDebug
       - name: Upload unit-test reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nurva-unit-test-reports
           path: app/build/reports/tests/testDebugUnitTest/
           if-no-files-found: ignore
       - name: Upload debug APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nurva-debug-apk
           path: app/build/outputs/apk/debug/*.apk
@@ -65,12 +67,12 @@ jobs:
     name: Edge Function checks
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
       - name: Type-check Edge Functions
-        run: deno check backend/supabase/functions/sign-wallpaper-upload/index.ts backend/supabase/functions/sign-wallpaper-download/index.ts backend/supabase/functions/publish-wallpaper/index.ts
+        run: deno check backend/supabase/functions/sign-wallpaper-upload/index.ts backend/supabase/functions/sign-wallpaper-download/index.ts backend/supabase/functions/publish-wallpaper/index.ts backend/supabase/functions/delete-group/index.ts backend/supabase/functions/delete-account/index.ts
       - name: Test supported image signatures
         run: deno test backend/supabase/functions/_shared/imageInspection_test.ts
 
@@ -91,7 +93,7 @@ jobs:
           --health-timeout 5s
           --health-retries 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install PostgreSQL client
         run: sudo apt-get update && sudo apt-get install -y postgresql-client
       - name: Prepare minimal Supabase auth and storage schemas
@@ -138,7 +140,31 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f backend/supabase/migrations/202612040001_nurva_member_management.sql
-      - name: Smoke-test group, invite, device permissions, revision, theme, schedule and revocation flows
+      - name: Apply group ownership transfer migration
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f backend/supabase/migrations/202612120001_nurva_group_ownership_transfer.sql
+      - name: Apply resumable group deletion migration
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f backend/supabase/migrations/202612120002_nurva_group_deletion.sql
+      - name: Apply account deletion migration
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f backend/supabase/migrations/202612120003_nurva_account_deletion.sql
+      - name: Apply persistent invitation lifecycle migration
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f backend/supabase/migrations/202612120004_nurva_invite_lifecycle.sql
+      - name: Apply remote wallpaper history migration
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f backend/supabase/migrations/202612120005_nurva_wallpaper_history.sql
+      - name: Apply push notification registration migration
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f backend/supabase/migrations/202612120006_nurva_push_notifications.sql
+      - name: Smoke-test group, invite, device, account, ownership, deletion, revision, theme and schedule flows
         env:
           PGPASSWORD: postgres
         run: psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f backend/tests/nurva_migration_smoke.sql

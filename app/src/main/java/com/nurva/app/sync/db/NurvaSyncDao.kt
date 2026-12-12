@@ -27,6 +27,9 @@ interface NurvaSyncDao {
     @Query("DELETE FROM nurva_group_members WHERE groupId = :groupId")
     suspend fun clearMembers(groupId: String)
 
+    @Query("DELETE FROM nurva_sync_groups WHERE groupId = :groupId")
+    suspend fun deleteGroup(groupId: String)
+
     @Query("SELECT * FROM nurva_sync_devices WHERE groupId = :groupId ORDER BY displayName")
     fun observeDevices(groupId: String): Flow<List<SyncDeviceEntity>>
 
@@ -44,6 +47,9 @@ interface NurvaSyncDao {
 
     @Query("DELETE FROM nurva_sync_devices WHERE groupId = :groupId")
     suspend fun clearDevices(groupId: String)
+
+    @Query("DELETE FROM nurva_wallpaper_revisions WHERE groupId = :groupId")
+    suspend fun deleteRevisions(groupId: String)
 
     @Transaction
     suspend fun replaceRemoteSnapshot(
@@ -153,6 +159,62 @@ interface NurvaSyncDao {
     @Query("DELETE FROM nurva_sync_outbox WHERE operationId = :operationId")
     suspend fun completeOperation(operationId: String)
 
+    @Query("DELETE FROM nurva_mosaic_tiles WHERE groupId = :groupId")
+    suspend fun deleteMosaicTiles(groupId: String)
+
+    @Query("DELETE FROM nurva_sync_schedules WHERE groupId = :groupId")
+    suspend fun deleteSchedules(groupId: String)
+
+    @Query("DELETE FROM nurva_theme_items WHERE themeId IN (SELECT themeId FROM nurva_themes WHERE groupId = :groupId)")
+    suspend fun deleteThemeItems(groupId: String)
+
+    @Query("DELETE FROM nurva_themes WHERE groupId = :groupId")
+    suspend fun deleteThemes(groupId: String)
+
+    @Query("DELETE FROM nurva_sync_outbox WHERE groupId = :groupId")
+    suspend fun deleteGroupOperations(groupId: String)
+
+    @Transaction
+    suspend fun deleteGroupData(groupId: String) {
+        deleteThemeItems(groupId)
+        deleteSchedules(groupId)
+        deleteThemes(groupId)
+        deleteMosaicTiles(groupId)
+        deleteRevisions(groupId)
+        deleteGroupOperations(groupId)
+        clearDevices(groupId)
+        clearMembers(groupId)
+        deleteGroup(groupId)
+    }
+
     @Query("SELECT COUNT(*) FROM nurva_sync_outbox")
     fun observePendingOperationCount(): Flow<Int>
+
+    @Query("SELECT * FROM nurva_upload_jobs WHERE groupId = :groupId ORDER BY createdAt DESC")
+    fun observeUploadJobs(groupId: String): Flow<List<NurvaUploadJobEntity>>
+
+    @Query("SELECT * FROM nurva_upload_jobs WHERE jobId = :jobId LIMIT 1")
+    suspend fun getUploadJob(jobId: String): NurvaUploadJobEntity?
+
+    @Query("SELECT * FROM nurva_upload_jobs WHERE status IN ('pending', 'uploading', 'retrying') ORDER BY createdAt")
+    suspend fun getRecoverableUploadJobs(): List<NurvaUploadJobEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertUploadJob(job: NurvaUploadJobEntity)
+
+    @Query(
+        "UPDATE nurva_upload_jobs SET status = :status, progress = :progress, attempts = :attempts, " +
+            "lastError = :lastError, updatedAt = :updatedAt WHERE jobId = :jobId AND status != 'cancelled'"
+    )
+    suspend fun updateUploadJobIfActive(
+        jobId: String,
+        status: String,
+        progress: Float,
+        attempts: Int,
+        lastError: String?,
+        updatedAt: Long
+    )
+
+    @Query("DELETE FROM nurva_upload_jobs WHERE jobId = :jobId")
+    suspend fun deleteUploadJob(jobId: String)
 }

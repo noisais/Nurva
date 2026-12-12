@@ -116,3 +116,21 @@ data class SyncOutboxEntity(
     val nextAttemptAt: Long,
     val lastError: String?,
 )
+
+@Entity(tableName = "nurva_upload_jobs", indices = [Index(value = ["groupId", "updatedAt"])])
+data class NurvaUploadJobEntity(
+    @PrimaryKey val jobId: String,
+    val groupId: String,
+    val userId: String,
+    val stagedFilePath: String,
+    val mimeType: String,
+    val title: String?,
+    val mosaic: Boolean,
+    val mosaicDeviceOrderJson: String?,
+    val status: String,
+    val progress: Float,
+    val attempts: Int,
+    val lastError: String?,
+    val createdAt: Long,
+    val updatedAt: Long
+)

@@ -2,10 +2,17 @@ package com.nurva.app.ui.activities
 
 import android.content.Intent
 import android.os.Bundle
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
@@ -14,6 +21,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -24,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -51,6 +61,11 @@ class MainActivity : BaseActivity() {
         mainModel = viewModel
         consumeInviteIntent(intent, viewModel)
         enableEdgeToEdge()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1001)
+        }
         showContent { MainContent(viewModel) }
     }
 
@@ -85,6 +100,7 @@ private fun MainContent(viewModel: MainModel) {
     } else {
         currentTab?.titleLabel ?: "Nurva"
     }
+    val wideLayout = LocalConfiguration.current.screenWidthDp >= 600
 
     LaunchedEffect(viewModel.pendingInviteToken) {
         if (viewModel.pendingInviteToken.isNotBlank()) {
@@ -148,39 +164,64 @@ private fun MainContent(viewModel: MainModel) {
             )
         },
         bottomBar = {
-            NavigationBar(
-                containerColor = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                tonalElevation = 0.dp
-            ) {
-                tabs.forEach { tab ->
-                    NavigationBarItem(
-                        selected = currentRoute == tab.route || (currentRoute == DrawerScreens.Companion.About.route && tab == DrawerScreens.Companion.Settings),
-                        onClick = {
-                            navController.navigate(tab.route) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
+            if (!wideLayout) {
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    tonalElevation = 0.dp
+                ) {
+                    tabs.forEach { tab ->
+                        NavigationBarItem(
+                            selected = currentRoute == tab.route || (currentRoute == DrawerScreens.Companion.About.route && tab == DrawerScreens.Companion.Settings),
+                            onClick = {
+                                navController.navigate(tab.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
                                 }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        icon = { Icon(tab.icon, contentDescription = null) },
-                        label = { Text(tab.titleLabel) },
-                        alwaysShowLabel = true
-                    )
+                            },
+                            icon = { Icon(tab.icon, contentDescription = tab.titleLabel) },
+                            label = { Text(tab.titleLabel) },
+                            alwaysShowLabel = true
+                        )
+                    }
                 }
             }
         }
     ) { innerPadding ->
-        AppNavHost(
+        Row(
             modifier = Modifier
                 .padding(innerPadding)
-                .fillMaxSize(),
-            navController = navController,
-            startDestination = DrawerScreens.Companion.Home.route,
-            viewModel = viewModel
-        )
+                .fillMaxSize()
+        ) {
+            if (wideLayout) {
+                NavigationRail(
+                    modifier = Modifier.width(96.dp),
+                    containerColor = MaterialTheme.colorScheme.surface
+                ) {
+                    tabs.forEach { tab ->
+                        NavigationRailItem(
+                            selected = currentRoute == tab.route || (currentRoute == DrawerScreens.Companion.About.route && tab == DrawerScreens.Companion.Settings),
+                            onClick = {
+                                navController.navigate(tab.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            icon = { Icon(tab.icon, contentDescription = tab.titleLabel) },
+                            label = { Text(tab.titleLabel) }
+                        )
+                    }
+                }
+            }
+            AppNavHost(
+                modifier = Modifier.weight(1f).fillMaxSize(),
+                navController = navController,
+                startDestination = DrawerScreens.Companion.Home.route,
+                viewModel = viewModel
+            )
+        }
     }
 }
 

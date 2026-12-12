@@ -1,43 +1,46 @@
-# Nurva feature status for this foundation increment
+# Nurva implementation status
 
-This bundle is a first implementation layer, not a feature-complete application.
+This is the current pre-release implementation, not a 1.0 acceptance report. Backend and device behavior still require deployment and end-to-end verification.
 
-| Required feature | Included in this bundle | Still needed before calling it working |
+| Area | Present in the repository | Still required before 1.0 |
 |---|---|---|
-| Mosaic lock screens | Room assignments, deterministic grid crop planner, Bitmap tile renderer, SQL tile persistence RPC | Editor/preview UI, assign real devices and display layout, persist and download tile images, apply and test on three or more devices |
-| Synchronized themes | Room theme/item/schedule data, SQL theme and schedule RPCs | Theme/collection UI, schedule calculation/execution, worker and notification integration, multi-device tests |
-| Invite from anywhere | Hashed, expiring, use-limited invitations and group join RPC; secure credential store | Android sign-in, QR creation/scanner/deep links, invitation screens, client API integration, tests across separate networks |
-| Always-current group state | Server revision counter/state snapshot RPC, local revision cache and outbox schema | Android Supabase client, reconciliation engine, upload/download orchestration, connectivity-aware WorkManager worker, conflict/restart tests |
-| Per-device controls | Persisted target/apply mode and preference-update RPC | Settings UI, pending-approval model, wallpaper worker that respects target/mode, Android API tests |
-| Private groups | Server-side role checks, private Storage bucket, device secrets, device/member/invite revocation RPCs | Android member/device management screens, security review, end-to-end authorization tests; client-side E2E encryption is not claimed |
-| Real wallpaper application | Existing Wall You wallpaper foundation remains in place; mosaic bitmap renderer is included | Connect downloaded revisions to WallpaperManager, handle permissions/errors and manual approval, verify on real devices |
+| Accounts | Supabase password sign-up/sign-in, token refresh, secure session storage, sign-out, email-code password recovery, reauthenticated password change, editable display name, and account deletion | Deployed-auth tests for expired/revoked sessions |
+| Groups and members | Private group creation, expiring/use-limited invites, join links, persistent invitation list/revocation UI, member removal, device revocation, ownership transfer, owner-only resumable group deletion with private Storage cleanup, and server-side role checks | Cross-account/deployed Supabase acceptance tests |
+| Wallpaper transfer | Signed private upload/download, server-side image signature/dimension/hash checks, client SHA-256 verification, Room-backed staged upload jobs with WorkManager retry/cancel and account scoping, history download failure state, device-local historical apply, queued restore as a new group revision, and individual lock/home/both preferences | Android build, app/process restart, network interruption, upload cancellation and history retry validation on physical devices; retries restart the upload from the staged file rather than resuming byte ranges |
+| Synchronization | Room snapshots and an apply outbox, server revision snapshots, remote revision-history RPC, WorkManager connected polling, automatic/manual apply, persisted exponential retry deadlines, and device health data | Multi-device/offline acceptance tests, conflict/restart tests against a deployed project, and verification of retry behavior under process death |
+| Shared themes and schedules | Local theme/schedule state, database RPCs, editor UI, and background schedule processing | Time-zone/DST and missed-run testing, notification/approval behavior, and multi-device validation |
+| Mosaic wallpapers | Server-validated tile assignments, deterministic geometry, and bitmap rendering | Full setup/preview flow, participant placement UX, and testing across different physical displays |
+| UI/UX 2.0 | Adaptive bottom navigation/rail, premium dashboard, offline/retry banners, loading/empty/error states, live-region status announcements, wallpaper labels and battery-guidance settings | Physical-device TalkBack, large-text, dark-mode, tablet/foldable and battery validation |
+| Notifications | Android notification channels, runtime notification permission onboarding, sync-failure notifications, provider-neutral push-token RPCs and in-app queue/error status | Firebase/APNS credentials, remote invitation/change delivery and delivery tests |
+| Release engineering | Nurva 1.0 versioning, separate application ID, debug/unit-test CI, database and Edge Function checks, tagged APK/AAB release workflow, privacy draft, deployment/security runbooks and Play launch checklist | Production signing secrets, complete Play listing/legal assets, internal/closed testing, and signed release-candidate validation |
 
-## Included code
+## Current synchronization behavior
 
-- Room v3→v4 migration, sync entities and DAO for groups, members, devices, wallpaper revisions, mosaic tiles, themes, theme items, schedules and retryable outbox records.
-- Android Keystore AES-GCM credential storage, with random per-installation secrets.
-- Mosaic grid geometry that normalizes crops and center-crops panorama to the assembled grid ratio, plus an Android Bitmap renderer.
-- Backoff policy for retry scheduling.
-- Supabase PostgreSQL schema/RPCs for groups, secure invites, device authorization/revocation, state reads, per-device settings, verified wallpaper publication, themes, schedules, mosaic tile assignments, member removal and invite revocation.
-- Supabase Edge Functions for signed upload/download URL issuance and server-side JPEG/PNG/WebP signature/header-dimension inspection and SHA-256 verification (not a full image decode).
-- GitHub Actions jobs for Android build/tests, Deno function checks/image tests and PostgreSQL migration smoke tests.
+Android clients authenticate with Supabase Auth and call database RPCs and Edge Functions over HTTPS. The backend assigns each group wallpaper a monotonic revision; concurrent publishes are serialized by the database transaction that advances the group revision. Clients periodically fetch the authoritative group snapshot, persist eligible apply operations in Room, verify downloaded bytes, apply only revisions newer than the device acknowledgement, and retry transient failures with a persisted exponential deadline.
+
+The client uses periodic WorkManager polling, not Supabase Realtime or push delivery. WorkManager's minimum periodic interval and Android battery/network policies mean synchronization is not instantaneous or guaranteed at a specific time. The app must communicate this clearly.
+
+## Tagged Android releases
+
+The release workflow accepts tags matching the app's `versionName` (for example, `v0.2.1-alpha`), builds a signed APK and AAB, and marks hyphenated versions as prereleases. Configure these GitHub Actions secrets before creating a release tag: `KEYSTORE` (base64-encoded upload keystore), `SIGNING_KEY_ALIAS`, `SIGNING_STORE_PASSWORD`, and `SIGNING_KEY_PASSWORD`. Set `NURVA_SUPABASE_URL` and `NURVA_SUPABASE_PUBLISHABLE_KEY` as repository variables (recommended) or secrets. Those client values are embedded in the app; never put a Supabase service-role key in the Android build or commit the keystore/passwords.
+
+For account recovery, configure the Supabase password-reset email template to show the one-time `{{ .Token }}` code and instruct users to enter it in Nurva. The app verifies the recovery OTP and updates the password using the resulting short-lived session; it does not route bearer tokens through an unverified custom URI scheme.
 
 ## Security boundaries
 
-- Never bundle the Supabase service-role key in Android.
-- Raw invitation tokens are returned once; only hashes are stored.
-- Installation secrets are encrypted using a key held by Android Keystore; do not log them.
-- The wallpaper bucket is private. Access uses Edge Functions that verify signed-in account, current group membership and installation secret.
-- Wallpaper publication is service-role-only and consumes a matching pending upload record, after the Edge Function checks image signature, dimensions and SHA-256.
-- Revoking a device prevents new authorized downloads and state reads. A file already downloaded to a lost device cannot be remotely erased; this must be explained in product privacy copy.
-- Transport encryption is provided by HTTPS. End-to-end encryption of wallpaper content is not implemented or claimed in this foundation.
+- The Android application only embeds a Supabase publishable key. Service-role credentials belong only in the Edge Function environment.
+- Invitation tokens are returned once and stored as hashes.
+- Device secrets are encrypted using Android Keystore and must never be logged.
+- Wallpaper objects are private; signed transfer capabilities are short-lived and scoped by server-side membership and device checks.
+- Group deletion first blocks new authorized sync work, waits for outstanding signed upload authorizations to expire, removes all objects under the group storage prefix, and finally cascades the database records. If Storage cleanup fails, the group remains blocked and retry resumes cleanup.
+- Account deletion requires password reauthentication and refuses accounts that still own groups. Shared wallpaper/theme/invitation history is retained with creator attribution reassigned to the owning account; memberships, devices, and the auth identity are removed.
+- Transport encryption uses HTTPS. End-to-end encryption is not implemented or claimed.
+- Revocation prevents future authorized access but cannot erase wallpaper files already downloaded to a device.
 
-## Required next implementation phase
+## Release blockers requiring external verification
 
-1. Add Supabase Android auth/API dependencies and a repository/client that uses `DeviceCredentialStore`.
-2. Add Create Group, invite QR/share, accept invite, member/device management and per-device settings UI.
-3. Build persistent WorkManager sync workers: fetch authoritative state, download/verify assets, enqueue/apply according to device settings, acknowledge revisions, retry with exponential backoff.
-4. Add theme/collection and schedule editor, schedule trigger logic, and manual-approval UI.
-5. Add mosaic setup/preview, device placements, tile download/render/apply integration.
-6. Add push notification provider integration as an optional wake-up signal; polling/reconnect reconciliation must still work without push.
-7. Run Room migration tests, deploy a disposable Supabase project, and run two-device cross-network and three-device mosaic acceptance tests.
+1. Configure and deploy a disposable Supabase project using every migration and Edge Function.
+2. Run account, invite, publish, download, revoke, and reconnect flows with separate accounts on multiple devices and networks.
+3. Audit database RLS, Storage policies, Edge Function authorization, session handling, and account/data deletion.
+4. Verify wallpaper application, lock-screen behavior, background limits, and accessibility on supported Android versions and OEM devices.
+5. Complete Play privacy/Data Safety declarations, policy links, screenshots, signing setup, and staged testing.
