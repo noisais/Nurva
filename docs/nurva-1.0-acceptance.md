@@ -60,6 +60,7 @@ Known limitation: upload retries restart from the staged file; byte-range resume
 
 - [x] Loading, empty, offline, retry and error states are implemented
 - [x] TalkBack live regions and key wallpaper/navigation labels are implemented
+- [ ] Emulator Compose tests pass for screen-reader semantics, battery guidance, and large-text/dark panorama preview
 - [ ] TalkBack navigation and announcements are tested on physical devices
 - [ ] Large text and dark mode are tested on physical devices
 - [ ] Tablet/foldable layouts are tested on physical devices

@@ -49,6 +49,13 @@ jobs:
           NURVA_SUPABASE_URL: ${{ secrets.NURVA_SUPABASE_URL }}
           NURVA_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.NURVA_SUPABASE_PUBLISHABLE_KEY }}
         run: ./gradlew testDebugUnitTest assembleDebug
+      - name: Run Compose accessibility tests on Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86_64
+          profile: Pixel_2
+          script: ./gradlew connectedDebugAndroidTest
       - name: Upload unit-test reports
         if: always()
         uses: actions/upload-artifact@v7

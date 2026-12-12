@@ -19,6 +19,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.nurva.app.sync.db.SyncDeviceEntity
@@ -57,6 +59,9 @@ internal fun NurvaMosaicOrderDialog(
                             fontWeight = FontWeight.Medium
                         )
                         TextButton(
+                            modifier = Modifier.semantics {
+                                contentDescription = "Move ${device.displayName} up"
+                            },
                             enabled = index > 0,
                             onClick = {
                                 val changed = orderedIds.toMutableList()
@@ -66,6 +71,9 @@ internal fun NurvaMosaicOrderDialog(
                             }
                         ) { Text("Up") }
                         TextButton(
+                            modifier = Modifier.semantics {
+                                contentDescription = "Move ${device.displayName} down"
+                            },
                             enabled = index < orderedIds.lastIndex,
                             onClick = {
                                 val changed = orderedIds.toMutableList()

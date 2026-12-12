@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import com.nurva.app.db.DatabaseHolder
 import com.nurva.app.sync.auth.NurvaRepository
+import com.nurva.app.ui.activities.usesWideLayout
 import com.nurva.app.ui.components.NurvaOfflineBanner
 import com.nurva.app.ui.components.rememberNurvaOnlineState
 import com.nurva.app.util.NurvaSyncWorker
@@ -212,7 +213,7 @@ private fun ActionCard(
     action: String,
     onClick: () -> Unit
 ) {
-    val wideLayout = LocalConfiguration.current.screenWidthDp >= 600
+    val wideLayout = usesWideLayout(LocalConfiguration.current.screenWidthDp)
     Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp)) {
         if (wideLayout) {
             Row(

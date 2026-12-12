@@ -119,7 +119,7 @@ private fun MainContent(viewModel: MainModel) {
     } else {
         currentTab?.titleLabel ?: "Nurva"
     }
-    val wideLayout = LocalConfiguration.current.screenWidthDp >= 600
+    val wideLayout = usesWideLayout(LocalConfiguration.current.screenWidthDp)
 
     LaunchedEffect(viewModel.pendingInviteToken) {
         if (viewModel.pendingInviteToken.isNotBlank()) {
@@ -238,6 +238,8 @@ private fun MainContent(viewModel: MainModel) {
         }
     }
 }
+
+internal fun usesWideLayout(screenWidthDp: Int): Boolean = screenWidthDp >= 600
 
 @Preview(showBackground = true)
 @Composable
