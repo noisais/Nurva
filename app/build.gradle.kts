@@ -173,7 +173,7 @@ dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 }
 
-configurations.named("debugAndroidTestRuntimeClasspath") {
+configurations.matching { it.name == "debugAndroidTestRuntimeClasspath" }.configureEach {
     resolutionStrategy.force(
         "androidx.concurrent:concurrent-futures:1.2.0",
         "androidx.concurrent:concurrent-futures-ktx:1.2.0",
