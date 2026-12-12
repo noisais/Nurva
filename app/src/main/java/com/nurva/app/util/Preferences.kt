@@ -22,6 +22,7 @@ object Preferences {
     const val autoLightenDarkenKey = "autoLightenDarken"
 
     const val wallpaperChangerKey = "wallpaperChanger"
+    const val syncOnUnmeteredNetworkKey = "syncOnUnmeteredNetwork"
     private const val wallpaperChangerConfigKey = "wallpaperChangerConfigurations"
 
     const val defaultDiskCacheSize = 128L * 1024 * 1024

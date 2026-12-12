@@ -3,6 +3,7 @@ package com.nurva.app.ui.pages
 import android.annotation.SuppressLint
 import android.content.Context.POWER_SERVICE
 import android.content.Intent
+import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.LocalActivity
@@ -61,6 +62,8 @@ import com.nurva.app.ui.components.prefs.CheckboxPref
 import com.nurva.app.ui.components.prefs.ListPreference
 import com.nurva.app.ui.models.MainModel
 import com.nurva.app.util.BackupHelper
+import com.nurva.app.util.NurvaSyncWorker
+import com.nurva.app.util.NurvaWallpaperUploadWorker
 import com.nurva.app.util.Preferences
 import com.nurva.app.util.WorkerHelper
 import kotlinx.coroutines.Dispatchers
@@ -132,6 +135,18 @@ fun SettingsPage(
             title = "Background synchronization",
             description = "Android may delay or stop automatic wallpaper sync to save battery."
         ) {
+            CheckboxPref(
+                prefKey = Preferences.syncOnUnmeteredNetworkKey,
+                title = "Sync on unmetered networks only",
+                summary = "Shared updates and queued wallpaper uploads wait for an unmetered connection.",
+                defaultValue = false
+            ) {
+                scope.launch(Dispatchers.IO) {
+                    NurvaSyncWorker.schedulePeriodic(context, updateExisting = true)
+                    NurvaSyncWorker.enqueueNow(context, replace = true)
+                    NurvaWallpaperUploadWorker.enqueueRecoverable(context, replaceExisting = true)
+                }
+            }
             Text(
                 if (batteryOptimized) {
                     "Battery optimization is active. Sync and scheduled changes may be delayed."
@@ -154,6 +169,27 @@ fun SettingsPage(
                 }
             ) {
                 Text(if (batteryOptimized) "Allow unrestricted battery use" else "Battery optimization is already disabled")
+            }
+        }
+
+        SettingsPanel(
+            title = "Notifications",
+            description = "Control Nurva wallpaper and group alerts from Android's notification settings."
+        ) {
+            OutlinedButton(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    } else {
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                            .setData("package:${context.packageName}".toUri())
+                    }
+                    activity?.startActivity(intent)
+                }
+            ) {
+                Text("Manage notification settings")
             }
         }
 

@@ -53,14 +53,20 @@ class NurvaWallpaperUploadWorker(
         const val KEY_PROGRESS = "nurva_upload_progress"
         private const val WORK_PREFIX = "nurva-wallpaper-upload-"
 
-        private fun constraints() = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
+        private fun constraints(context: Context) = Constraints.Builder()
+            .setRequiredNetworkType(
+                if (Preferences.getBoolean(Preferences.syncOnUnmeteredNetworkKey, false)) {
+                    NetworkType.UNMETERED
+                } else {
+                    NetworkType.CONNECTED
+                }
+            )
             .build()
 
         fun enqueue(context: Context, jobId: String, replace: Boolean = false) {
             val request = OneTimeWorkRequestBuilder<NurvaWallpaperUploadWorker>()
                 .setInputData(Data.Builder().putString(KEY_JOB_ID, jobId).build())
-                .setConstraints(constraints())
+                .setConstraints(constraints(context))
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                 .addTag(WORK_PREFIX + jobId)
                 .build()
@@ -75,11 +81,11 @@ class NurvaWallpaperUploadWorker(
             WorkManager.getInstance(context).cancelUniqueWork(WORK_PREFIX + jobId)
         }
 
-        suspend fun enqueueRecoverable(context: Context) {
+        suspend fun enqueueRecoverable(context: Context, replaceExisting: Boolean = false) {
             val dao = DatabaseHolder.Database.nurvaSyncDao()
             val userId = NurvaRepository(context).currentSession()?.userId ?: return
             dao.getRecoverableUploadJobs().filter { it.userId == userId }.forEach { job ->
-                enqueue(context, job.jobId)
+                enqueue(context, job.jobId, replace = replaceExisting)
             }
         }
     }

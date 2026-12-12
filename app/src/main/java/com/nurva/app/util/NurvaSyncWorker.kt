@@ -51,32 +51,38 @@ class NurvaSyncWorker(
         private const val PERIODIC_NAME = "nurva-automatic-wallpaper-sync"
         private const val IMMEDIATE_NAME = "nurva-immediate-wallpaper-sync"
 
-        private fun connectedConstraints() = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
+        private fun connectedConstraints(context: Context) = Constraints.Builder()
+            .setRequiredNetworkType(
+                if (Preferences.getBoolean(Preferences.syncOnUnmeteredNetworkKey, false)) {
+                    NetworkType.UNMETERED
+                } else {
+                    NetworkType.CONNECTED
+                }
+            )
             .build()
 
         /** WorkManager's minimum periodic interval is 15 minutes. */
-        fun schedulePeriodic(context: Context) {
+        fun schedulePeriodic(context: Context, updateExisting: Boolean = false) {
             val request = PeriodicWorkRequestBuilder<NurvaSyncWorker>(15, TimeUnit.MINUTES)
-                .setConstraints(connectedConstraints())
+                .setConstraints(connectedConstraints(context))
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                 .build()
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                 PERIODIC_NAME,
-                ExistingPeriodicWorkPolicy.KEEP,
+                if (updateExisting) ExistingPeriodicWorkPolicy.UPDATE else ExistingPeriodicWorkPolicy.KEEP,
                 request
             )
         }
 
         /** Called on sign-in and when device sync preferences are changed. */
-        fun enqueueNow(context: Context) {
+        fun enqueueNow(context: Context, replace: Boolean = false) {
             val request = OneTimeWorkRequestBuilder<NurvaSyncWorker>()
-                .setConstraints(connectedConstraints())
+                .setConstraints(connectedConstraints(context))
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                 .build()
             WorkManager.getInstance(context).enqueueUniqueWork(
                 IMMEDIATE_NAME,
-                ExistingWorkPolicy.KEEP,
+                if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
                 request
             )
         }
