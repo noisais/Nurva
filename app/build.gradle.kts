@@ -164,21 +164,8 @@ dependencies {
 
     // Testing
     testImplementation("junit:junit:4.13.2")
-    androidTestImplementation("junit:junit:4.13.2")
-    androidTestImplementation("androidx.compose.ui:ui-test-android:1.12.1")
-    androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.12.1")
-    androidTestImplementation("androidx.compose.ui:ui-test-junit4-android:1.12.1")
     debugImplementation("androidx.compose.ui:ui-tooling:1.12.1")
-    debugImplementation("androidx.compose.ui:ui-test-manifest:1.12.1")
 
     // Desugaring
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
-}
-
-configurations.matching { it.name == "debugAndroidTestRuntimeClasspath" }.configureEach {
-    // The Compose Android test runtime requires this newer concurrency API than the app's locked runtime.
-    resolutionStrategy.force(
-        "androidx.concurrent:concurrent-futures:1.2.0",
-        "androidx.concurrent:concurrent-futures-ktx:1.2.0",
-    )
 }

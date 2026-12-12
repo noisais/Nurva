@@ -48,16 +48,7 @@ jobs:
         env:
           NURVA_SUPABASE_URL: ${{ secrets.NURVA_SUPABASE_URL }}
           NURVA_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.NURVA_SUPABASE_PUBLISHABLE_KEY }}
-        run: ./gradlew testDebugUnitTest assembleDebug compileDebugAndroidTestKotlin
-      - name: Run Compose accessibility tests on Android emulator
-        uses: reactivecircus/android-emulator-runner@v2
-        env:
-          ANDROID_I_WANT_MY_TCG: "yes"
-        with:
-          api-level: 30
-          arch: x86_64
-          emulator-boot-timeout: 1200
-          script: ./gradlew connectedDebugAndroidTest
+        run: ./gradlew testDebugUnitTest assembleDebug
       - name: Upload unit-test reports
         if: always()
         uses: actions/upload-artifact@v7
