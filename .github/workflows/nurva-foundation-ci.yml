@@ -54,7 +54,6 @@ jobs:
         with:
           api-level: 30
           arch: x86_64
-          profile: Pixel_2
           script: ./gradlew connectedDebugAndroidTest
       - name: Upload unit-test reports
         if: always()
