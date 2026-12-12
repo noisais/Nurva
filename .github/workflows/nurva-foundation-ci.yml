@@ -44,6 +44,8 @@ jobs:
         uses: android-actions/setup-android@v4
         with:
           packages: platform-tools
+      - name: Inspect Android instrumentation dependencies
+        run: ./gradlew :app:dependencies --configuration debugAndroidTestCompileClasspath
       - name: Run unit tests and assemble debug APK
         env:
           NURVA_SUPABASE_URL: ${{ secrets.NURVA_SUPABASE_URL }}
