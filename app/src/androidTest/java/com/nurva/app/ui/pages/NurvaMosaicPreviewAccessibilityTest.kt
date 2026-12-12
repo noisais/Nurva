@@ -8,13 +8,10 @@ import androidx.compose.ui.test.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.Density
-import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.nurva.app.ui.theme.NurvaTheme
 import org.junit.Rule
 import org.junit.Test
-import org.junit.runner.RunWith
 
-@RunWith(AndroidJUnit4::class)
 class NurvaMosaicPreviewAccessibilityTest {
     @get:Rule
     val composeRule = createComposeRule()
