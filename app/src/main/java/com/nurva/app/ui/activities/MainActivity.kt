@@ -8,10 +8,10 @@ import android.os.Build
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -39,7 +39,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.get
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -117,31 +116,26 @@ private fun MainContent(viewModel: MainModel) {
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
-                        Text(
-                            text = "N U R V A",
-                            color = MaterialTheme.colorScheme.primary,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 2.5.sp
-                        )
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 },
                 navigationIcon = {
                     Surface(
-                        modifier = Modifier.padding(start = 12.dp),
+                        modifier = Modifier
+                            .padding(start = 16.dp, end = 8.dp)
+                            .size(36.dp),
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.primaryContainer
                     ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_launcher_foreground),
                             contentDescription = "Nurva",
-                            modifier = Modifier.padding(8.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(6.dp),
                             tint = Color.Unspecified
                         )
                     }
@@ -196,7 +190,7 @@ private fun MainContent(viewModel: MainModel) {
         ) {
             if (wideLayout) {
                 NavigationRail(
-                    modifier = Modifier.width(96.dp),
+                    modifier = Modifier.width(80.dp),
                     containerColor = MaterialTheme.colorScheme.surface
                 ) {
                     tabs.forEach { tab ->

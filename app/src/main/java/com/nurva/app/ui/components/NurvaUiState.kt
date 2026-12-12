@@ -83,7 +83,7 @@ fun NurvaOfflineBanner(onRetry: () -> Unit) {
                 liveRegion = LiveRegionMode.Polite
                 contentDescription = "Nurva is offline. Changes remain queued."
             },
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
         shape = RoundedCornerShape(18.dp)
     ) {
         Row(
@@ -94,19 +94,19 @@ fun NurvaOfflineBanner(onRetry: () -> Unit) {
             Icon(
                 Icons.Default.CloudOff,
                 contentDescription = "Offline",
-                tint = MaterialTheme.colorScheme.onErrorContainer
+                tint = MaterialTheme.colorScheme.onSecondaryContainer
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     "Offline",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onErrorContainer
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
                 )
                 Text(
                     "Nurva will retry automatically when connection returns.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onErrorContainer
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
                 )
             }
             OutlinedButton(onClick = onRetry) {

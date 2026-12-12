@@ -8,6 +8,8 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -56,11 +59,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.nurva.app.db.DatabaseHolder
 import com.nurva.app.sync.auth.deviceLastSeenLabel
 import com.nurva.app.sync.auth.deviceSyncStatusLabel
@@ -212,6 +216,9 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
     val signedInUserRole = members.firstOrNull { it.userId == session?.userId }?.role
     val currentDeviceId = selectedGroupId.takeIf { it.isNotBlank() }?.let(repository::currentDeviceId)
     val thisDevice = devices.firstOrNull { it.deviceId == currentDeviceId }
+    var accountExpanded by rememberSaveable { mutableStateOf(false) }
+    var groupSetupExpanded by rememberSaveable(groups.isEmpty()) { mutableStateOf(groups.isEmpty()) }
+    var selectedGroupTab by rememberSaveable(selectedGroupId) { mutableStateOf(0) }
 
     LaunchedEffect(selectedGroupId) {
         createdInviteLink = ""
@@ -258,19 +265,22 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
             runCatching { withContext(Dispatchers.IO) { repository.refreshGroups() } }
                 .onFailure {
                     if (repository.currentSession() == null) session = null
-                    statusMessage = "Groups could not refresh: ${it.message}"
+                    errorMessage = it.message ?: "Groups could not refresh."
                 }
         }
     }
     val isOnline by rememberNurvaOnlineState()
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 760.dp)
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
         if (!isOnline) {
             NurvaOfflineBanner(onRetry = {
                 NurvaSyncWorker.enqueueNow(context)
@@ -278,14 +288,19 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
             })
         }
         Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            Text("N U R V A", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-            Text("Every screen.\nIn sync.", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold, lineHeight = 40.sp)
+            Text("Your shared spaces", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Text(
-                "Create a group, invite your devices and people, then manage who can change your shared screens.",
+                "Manage groups, invite people, and keep wallpapers in sync across devices.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyLarge
+                style = MaterialTheme.typography.bodyMedium
             )
         }
+        if (isBusy) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            CircularProgressIndicator(modifier = Modifier.width(20.dp).height(20.dp), strokeWidth = 2.dp)
+            Text("Working…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (errorMessage.isNotBlank()) FeedbackMessage(errorMessage, isError = true)
+        if (statusMessage.isNotBlank()) FeedbackMessage(statusMessage, isError = false)
 
         if (!repository.isConfigured()) {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
@@ -424,8 +439,16 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
         } else {
             Card(shape = RoundedCornerShape(20.dp)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("SIGNED IN", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                    Text(session?.email.orEmpty(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Signed in", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(session?.email.orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        TextButton(onClick = { accountExpanded = !accountExpanded }) {
+                            Text(if (accountExpanded) "Hide" else "Manage")
+                        }
+                    }
+                    if (accountExpanded) {
                     OutlinedTextField(
                         value = profileName,
                         onValueChange = { profileName = it.take(60) },
@@ -533,10 +556,28 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
                     ) {
                         Text("Delete account", color = MaterialTheme.colorScheme.error)
                     }
+                    }
                 }
             }
 
-            SectionCard(title = "CREATE A GROUP", subtitle = "Start a shared wallpaper space.") {
+            Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Create or join a group",
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    TextButton(onClick = { groupSetupExpanded = !groupSetupExpanded }) {
+                        Text(if (groupSetupExpanded) "Hide" else "Add")
+                    }
+                }
+            }
+            if (groupSetupExpanded) {
+            SectionCard(title = "Create a group", subtitle = "Start a shared wallpaper space.") {
                 OutlinedTextField(
                     value = groupName,
                     onValueChange = { groupName = it.take(60) },
@@ -562,7 +603,7 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
                 ) { Text("Create group") }
             }
 
-            SectionCard(title = "JOIN A GROUP", subtitle = "Paste an invite token or open a Nurva invite link on this device.") {
+            SectionCard(title = "Join a group", subtitle = "Paste an invite token or open a Nurva invite link on this device.") {
                 OutlinedTextField(
                     value = inviteToken,
                     onValueChange = { inviteToken = it },
@@ -587,10 +628,11 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
                     }
                 ) { Text("Join group") }
             }
+            }
 
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("YOUR GROUPS", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    Text("Your groups", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.weight(1f))
                     TextButton(
                         enabled = !isBusy,
@@ -623,7 +665,38 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
                             Text("Delete this group", color = MaterialTheme.colorScheme.error)
                         }
                     }
-                    Text("SHARED WALLPAPER", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("Wallpaper", "Themes", "People").forEachIndexed { index, label ->
+                            val selected = selectedGroupTab == index
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .selectable(
+                                        selected = selected,
+                                        role = Role.Tab,
+                                        onClick = { selectedGroupTab = index }
+                                    ),
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Text(
+                                    text = label,
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 11.dp),
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                    if (selectedGroupTab == 0) {
+                    Text("Shared wallpaper", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(
                         if (selectedGroup.currentRevision > 0L) "Latest published revision: ${selectedGroup.currentRevision}" else "No wallpaper has been published to this group yet.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -719,7 +792,7 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
                         )
                     }
                     if (thisDevice != null) {
-                        Text("THIS DEVICE'S SYNC SETTINGS", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        Text("This device's sync settings", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         DeviceSyncPreferences(
                             device = thisDevice,
                             enabled = !isBusy,
@@ -770,7 +843,7 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
                     }
 
                     if (revisions.isNotEmpty()) {
-                        Text("WALLPAPER HISTORY", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        Text("Wallpaper history", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         Text(
                             "Apply here changes only this device. Restore for group publishes the selected image as a new shared revision for every device.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -867,7 +940,7 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
                     }
 
                     // NURVA_SYNC_QUEUE_DASHBOARD_BEGIN
-                    Text("SYNC QUEUE", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    Text("Sync queue", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     val retryPendingCount = queueOperations.count { syncQueueStatusLabel(it) == "Retry pending" }
                     val approvalPendingCount = queueOperations.count { syncQueueStatusLabel(it) == "Waiting for approval" }
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -952,9 +1025,9 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
                         }
                     }
                     // NURVA_SYNC_QUEUE_DASHBOARD_END
-
+                    } else if (selectedGroupTab == 1) {
                     // SHARED_THEMES_UI_BEGIN
-                    Text("SHARED THEMES", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    Text("Shared themes", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(
                         "Build a shared theme from wallpaper revisions already known on this device, then select the group's active theme.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1060,7 +1133,7 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
 
 
                     // SCHEDULED_SHARED_THEME_CHANGES_BEGIN
-                    Text("SCHEDULED THEME CHANGES", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    Text("Scheduled theme changes", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Text(
                         "Set a weekly time for this group to activate a shared theme. Connected devices check schedules during background sync; Auto devices apply the theme's first wallpaper. Manual devices can apply it below. Times use the schedule's saved time zone.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1227,8 +1300,8 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
                         ) { Text("Apply active theme to this device") }
                     }
                     // SCHEDULED_SHARED_THEME_CHANGES_END
-
-                    Text("INVITATIONS", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    } else {
+                    Text("Invitations", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = { inviteMenuExpanded = true }) { Text("Invite as: ${inviteRole.replaceFirstChar { it.uppercase() }}") }
                         DropdownMenu(expanded = inviteMenuExpanded, onDismissRequest = { inviteMenuExpanded = false }) {
@@ -1307,7 +1380,7 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
                         ) { Text("Revoke this invitation", color = MaterialTheme.colorScheme.error) }
                     }
                     if (invites.isNotEmpty()) {
-                        Text("ACTIVE INVITATIONS", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        Text("Active invitations", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         invites.forEach { invite ->
                             val active = invite.revokedAt == null && invite.uses < invite.maxUses && invite.expiresAt.isAfter(Instant.now())
                             Row(
@@ -1354,7 +1427,7 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
                         }
                     }
 
-                    Text("MEMBERS & PERMISSIONS", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    Text("Members & permissions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     if (members.isEmpty()) Text("No member information is available yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     members.forEach { member ->
                         val canRemove = selectedGroup != null && canRemoveNurvaMember(
@@ -1372,7 +1445,7 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
                         )
                     }
 
-                    Text("REGISTERED DEVICES", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    Text("Registered devices", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     if (devices.isEmpty()) Text("No active devices are registered yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     devices.forEach { device ->
                         val role = members.firstOrNull { it.userId == device.userId }?.role ?: "member"
@@ -1404,40 +1477,23 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall
                     )
+                    }
                 }
             }
         }
 
-        if (isBusy) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            CircularProgressIndicator(modifier = Modifier.width(20.dp).height(20.dp), strokeWidth = 2.dp)
-            Text("Working…", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        if (errorMessage.isNotBlank()) Text(
-            errorMessage,
-            color = MaterialTheme.colorScheme.error,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.semantics {
-                liveRegion = LiveRegionMode.Assertive
+        if (session == null) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Built for shared screens", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                FeatureRow(Icons.Default.ScreenLockLandscape, "Shared lock screens", "Keep a group's lock-screen image consistent across devices.")
+                FeatureRow(Icons.Default.GridView, "Multi-device mosaics", "Arrange separate screens as tiles of one larger image.")
+                FeatureRow(Icons.Default.Today, "Themes and schedules", "Plan wallpaper collections and when they should change.")
+                FeatureRow(Icons.Default.Forum, "Invites and device control", "Share access with roles and revoke devices when needed.")
+                OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = onBrowseWallpapers) { Text("Browse wallpapers") }
             }
-        )
-        if (statusMessage.isNotBlank()) Text(
-            statusMessage,
-            color = MaterialTheme.colorScheme.primary,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.semantics {
-                liveRegion = LiveRegionMode.Polite
-            }
-        )
-
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("BUILT FOR SHARED SCREENS", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-            FeatureRow(Icons.Default.ScreenLockLandscape, "Shared lock screens", "Keep a group's lock-screen image consistent across devices.")
-            FeatureRow(Icons.Default.GridView, "Multi-device mosaics", "Arrange separate screens as tiles of one larger image.")
-            FeatureRow(Icons.Default.Today, "Themes and schedules", "Plan wallpaper collections and when they should change.")
-            FeatureRow(Icons.Default.Forum, "Invites and device control", "Share access with roles and revoke devices when needed.")
         }
-        OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = onBrowseWallpapers) { Text("Browse wallpapers") }
         Spacer(Modifier.height(8.dp))
+        }
     }
 
     memberToRemove?.let { targetMember ->
@@ -1651,6 +1707,31 @@ fun NurvaSyncPage(viewModel: MainModel, onBrowseWallpapers: () -> Unit) {
 }
 
 @Composable
+private fun FeedbackMessage(message: String, isError: Boolean) {
+    val containerColor = if (isError) MaterialTheme.colorScheme.errorContainer
+    else MaterialTheme.colorScheme.secondaryContainer
+    val contentColor = if (isError) MaterialTheme.colorScheme.onErrorContainer
+    else MaterialTheme.colorScheme.onSecondaryContainer
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = containerColor)
+    ) {
+        Text(
+            text = message,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp)
+                .semantics {
+                    liveRegion = if (isError) LiveRegionMode.Assertive else LiveRegionMode.Polite
+                },
+            color = contentColor,
+            style = MaterialTheme.typography.bodyMedium
+        )
+    }
+}
+
+@Composable
 private fun AuthCard(
     email: String,
     onEmailChange: (String) -> Unit,
@@ -1663,7 +1744,7 @@ private fun AuthCard(
     onSubmit: () -> Unit,
     onForgotPassword: () -> Unit
 ) {
-    SectionCard(title = if (isSignUp) "CREATE YOUR NURVA ACCOUNT" else "SIGN IN TO NURVA", subtitle = "Your account connects your groups across networks and devices.") {
+    SectionCard(title = if (isSignUp) "Create your Nurva account" else "Sign in to Nurva", subtitle = "Your account connects your groups across networks and devices.") {
         OutlinedTextField(value = email, onValueChange = onEmailChange, modifier = Modifier.fillMaxWidth(), label = { Text("Email") }, singleLine = true)
         OutlinedTextField(
             value = password,
@@ -1852,7 +1933,7 @@ private fun DeviceRow(device: SyncDeviceEntity, currentRevision: Long, role: Str
         Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(device.displayName, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                if (isThisDevice) Text("THIS DEVICE", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
+                if (isThisDevice) Text("This device", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
             }
             Text("${role.replaceFirstChar { it.uppercase() }} · ${device.wallpaperTarget} screen · ${device.applyMode} apply", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             val syncStatus = deviceSyncStatusLabel(currentRevision, device.lastAppliedRevision, device.applyMode)
