@@ -138,6 +138,18 @@ BEGIN
   IF schedule_id IS NULL THEN RAISE EXCEPTION 'Schedule not created'; END IF;
   SELECT next_run_at INTO schedule_next FROM public.nurva_schedules WHERE id=schedule_id;
   IF schedule_next IS NULL OR schedule_next<=now() THEN RAISE EXCEPTION 'Enabled schedule has no future run time'; END IF;
+  IF public.nurva_next_schedule_at(64,2,30,'America/New_York','2026-03-08 06:00:00+00')
+      <> '2026-03-08 07:30:00+00'::timestamptz THEN
+    RAISE EXCEPTION 'Spring DST gap did not advance to the corresponding valid local time';
+  END IF;
+  IF public.nurva_next_schedule_at(64,1,30,'America/New_York','2026-11-01 05:45:00+00')
+      <> '2026-11-01 06:30:00+00'::timestamptz THEN
+    RAISE EXCEPTION 'Fall DST overlap did not choose the next future occurrence';
+  END IF;
+  IF public.nurva_next_schedule_at(64,2,30,'America/New_York','2026-03-09 12:00:00+00')
+      <> '2026-03-15 06:30:00+00'::timestamptz THEN
+    RAISE EXCEPTION 'A missed weekly schedule did not advance to its next future occurrence';
+  END IF;
   UPDATE public.nurva_groups SET current_theme_id=NULL WHERE id=group_id;
   UPDATE public.nurva_schedules SET next_run_at=now()-interval '1 minute' WHERE id=schedule_id;
   schedule_runs := public.nurva_process_due_theme_schedules(group_id,owner_device,repeat('a',64));
