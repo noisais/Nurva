@@ -31,6 +31,27 @@ open class DrawerScreens(
 
         val topLevelScreens by lazy { listOf(Home, Groups, Explore, Library, Settings) }
 
+        // Keep legacy wallpaper routes available without constructing every source during startup.
+        val apiRoutes by lazy {
+            listOf(
+                "wallhaven",
+                "owalls",
+                "unsplash",
+                "pixabay",
+                "zedge",
+                "wallpapercave",
+                "bing",
+                "reddit",
+                "lemmy",
+                "google_pixel",
+                "spotlight",
+                "nasa_apod",
+                "wikipedia_potd",
+                "picsum",
+                "imgth"
+            )
+        }
+
         // Retain the source routes for compatibility with saved route preferences and existing pages.
         val apiScreens by lazy {
             App.apis.map {

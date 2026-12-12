@@ -1,12 +1,14 @@
 package com.nurva.app.ui.nav
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.nurva.app.ui.models.MainModel
+import com.nurva.app.util.Either
 import com.nurva.app.ui.pages.AboutPage
 import com.nurva.app.ui.pages.FavoritesPage
 import com.nurva.app.ui.pages.HistoryPage
@@ -67,10 +69,11 @@ fun AppNavHost(
         }
 
         // Keep old saved routes valid; source browsing now lives in the Explore tab.
-        DrawerScreens.apiScreens.forEach { screen ->
-            composable(screen.route) {
-                viewModel.titleResource = screen.title
-                viewModel.api = Preferences.getApiByRoute(screen.route)
+        DrawerScreens.apiRoutes.forEach { route ->
+            composable(route) {
+                val api = remember(route) { Preferences.getApiByRoute(route) }
+                viewModel.titleResource = Either.Right(api.name)
+                viewModel.api = api
                 WallpaperPage(viewModel)
             }
         }

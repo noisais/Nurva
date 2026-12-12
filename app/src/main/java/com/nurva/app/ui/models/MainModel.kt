@@ -33,7 +33,12 @@ class MainModel : ViewModel() {
 
     var currentDestination: DrawerScreens by mutableStateOf(DrawerScreens.Companion.Home)
     var pendingInviteToken by mutableStateOf("")
-    var api = App.apis.first()
+    private var selectedApi by mutableStateOf<WallpaperApiWrapper?>(null)
+    var api: WallpaperApiWrapper
+        get() = selectedApi ?: App.defaultApi
+        set(value) {
+            selectedApi = value
+        }
 
     var wallpapers by mutableStateOf(listOf<Wallpaper>())
 

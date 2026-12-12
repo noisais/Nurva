@@ -5,4 +5,10 @@
         <item name="android:windowContentOverlay">@color/windowBackground</item>
         <item name="android:windowBackground">@color/windowBackground</item>
     </style>
+
+    <style name="Theme.Nurva.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/nurva_splash_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/nurva_splash_icon</item>
+        <item name="postSplashScreenTheme">@style/Theme.Nurva</item>
+    </style>
 </resources>

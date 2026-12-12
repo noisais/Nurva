@@ -59,8 +59,8 @@ class App : Application(), SingletonImageLoader.Factory {
 
         DatabaseHolder.create(this)
         NurvaNotifications.createChannels(this)
-        NurvaSyncWorker.schedulePeriodic(this)
         CoroutineScope(Dispatchers.IO).launch {
+            NurvaSyncWorker.schedulePeriodic(this@App)
             NurvaWallpaperUploadWorker.enqueueRecoverable(this@App)
         }
     }
@@ -90,9 +90,13 @@ class App : Application(), SingletonImageLoader.Factory {
     }
 
     companion object {
+        val defaultApi by lazy {
+            WallpaperApiWrapper(WallhavenApi(), Icons.Default.Landscape)
+        }
+
         val apis by lazy {
             listOf(
-                WallpaperApiWrapper(WallhavenApi(), Icons.Default.Landscape),
+                defaultApi,
                 WallpaperApiWrapper(OwallsApi(), Icons.Default.Air),
                 WallpaperApiWrapper(UnsplashApi(), Icons.Default.WaterDrop),
                 WallpaperApiWrapper(PixabayApi(), Icons.Default.Palette),

@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,6 +32,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -53,19 +55,37 @@ import com.nurva.app.ui.theme.NurvaTheme
 
 class MainActivity : BaseActivity() {
     private var mainModel: MainModel? = null
+    private var contentReady = false
+    private var notificationPermissionRequestQueued = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val splashScreen = installSplashScreen()
+        splashScreen.setKeepOnScreenCondition { !contentReady }
         super.onCreate(savedInstanceState)
         val viewModel: MainModel = ViewModelProvider(this).get()
         mainModel = viewModel
         consumeInviteIntent(intent, viewModel)
         enableEdgeToEdge()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1001)
+        showContent {
+            MainContent(viewModel)
+            SideEffect {
+                contentReady = true
+                queueNotificationPermissionRequest()
+            }
         }
-        showContent { MainContent(viewModel) }
+    }
+
+    private fun queueNotificationPermissionRequest() {
+        if (notificationPermissionRequestQueued) return
+        notificationPermissionRequestQueued = true
+        window.decorView.post {
+            if (!isFinishing &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1001)
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
