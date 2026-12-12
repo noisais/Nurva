@@ -35,6 +35,9 @@
 - [ ] Process-death and app-update recovery preserve the outbox
 - [ ] Concurrent updates reconcile without duplicate apply operations
 - [ ] Sync status is visible and actionable
+- [ ] Multiple accounts and devices are tested through offline/reconnect, process death, concurrent updates, upload cancellation, wallpaper application and device revocation
+
+Known limitation: upload retries restart from the staged file; byte-range resume is not implemented. Synchronization uses periodic WorkManager polling, not realtime or instant push delivery.
 
 ## Notifications
 
@@ -57,9 +60,12 @@
 
 - [x] Loading, empty, offline, retry and error states are implemented
 - [x] TalkBack live regions and key wallpaper/navigation labels are implemented
+- [ ] TalkBack navigation and announcements are tested on physical devices
 - [ ] Large text and dark mode are tested on physical devices
 - [ ] Tablet/foldable layouts are tested on physical devices
 - [x] Battery-restricted behavior is explained in Settings
+- [ ] Battery restrictions and wallpaper behavior are tested across supported Android versions and OEMs
+- [ ] Startup/runtime performance and ANRs are profiled on real devices
 
 ## Release
 
