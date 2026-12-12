@@ -165,6 +165,7 @@ dependencies {
     // Testing
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.compose.ui:ui-test-android:1.12.1")
     androidTestImplementation("androidx.compose.ui:ui-test-junit4-android:1.12.1")
     debugImplementation("androidx.compose.ui:ui-tooling:1.12.1")
     debugImplementation("androidx.compose.ui:ui-test-manifest:1.12.1")
